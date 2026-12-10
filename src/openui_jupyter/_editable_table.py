@@ -59,6 +59,8 @@ def render_editable_table(
         )
         for index, column in enumerate(columns)
     ]
+    for header in headers:
+        header.add_class("openui-table-header")
     field = Field(name, "EditableTable", props.get("data", []))
     saved = view.runtime.read_field(field, form=name)
     rows = []

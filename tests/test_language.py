@@ -227,7 +227,7 @@ def test_whitespace_or_partial_comment_does_not_freeze_a_ternary_boundary(librar
 def test_parser_reports_static_no_root_and_runtime_reports_computed_no_root(library):
     static = parse("root = 1", library)
     assert [(error.source, error.code) for error in static.errors] == [("parser", "no-root")]
-    computed = parse('root = $show ? Stack([]) : null', library)
+    computed = parse("root = $show ? Stack([]) : null", library)
     assert computed.errors == ()
     runtime = Runtime(library)
     assert [(error.source, error.code) for error in runtime.load(computed).errors] == [

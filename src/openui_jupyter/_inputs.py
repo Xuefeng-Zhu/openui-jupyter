@@ -228,7 +228,9 @@ def render_input(
         return widget
     box = view._widget((*path, "validation"), widgets.VBox)
     error = view.runtime.field_errors.get(form, {}).get(field.name)
-    status = view._html((*path, "validation-message"), escape(error or ""))
+    status = view._html(
+        (*path, "validation-message"), f'<span role="alert">{escape(error or "")}</span>'
+    )
     status.add_class("openui-field-error")
     status.layout.display = "" if error else "none"
     view._set_children(box, (widget, status))

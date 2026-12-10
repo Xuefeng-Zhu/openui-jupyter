@@ -85,6 +85,7 @@ def _heading(title: Any, subtitle: Any, *, compact: bool = False) -> str:
 
 def _stack(view: Renderer, path: _Path, children: tuple[widgets.Widget, ...]) -> widgets.VBox:
     box = view._widget(path, widgets.VBox)
+    box.add_class("openui-box")
     view._set_children(box, children)
     return box
 
@@ -346,7 +347,9 @@ def render_component(
                     (*path, "hint"), f'<small class="openui-muted">{_text(props["hint"])}</small>'
                 ),
             )
-        return _stack(view, path, (label, *controls, *hint))
+        box = _stack(view, path, (label, *controls, *hint))
+        box.add_class("openui-form-control")
+        return box
     if kind in {"TabItem", "AccordionItem"}:
         return _stack(view, path, view._children((*path, "content"), props.get("content"), form))
     if kind == "Modal":

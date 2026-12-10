@@ -15,6 +15,7 @@ from ._components import render_component
 from ._editable_table import render_editable_table
 from ._inputs import INPUTS, render_input
 from ._plots import CHARTS, render_chart
+from ._theme import STYLE
 from .lang import (
     Action,
     ActionStep,
@@ -35,6 +36,7 @@ from .library import library_spec
 
 _Path = tuple[str | int, ...]
 _Widget = TypeVar("_Widget", bound=widgets.Widget)
+_GAPS = ("none", "xs", "s", "l", "xl", "2xl")
 
 
 @dataclass
@@ -68,6 +70,8 @@ class Renderer(widgets.VBox):
         functions: Mapping[str, Function] | None = None,
     ):
         super().__init__()
+        self.add_class("openui-renderer")
+        self.layout.width = "100%"
         library = library if library is not None else library_spec()
         self.runtime = Runtime(
             library, tools=tools, on_event=on_action, functions=functions, keep_pending=True
@@ -172,13 +176,21 @@ class Renderer(widgets.VBox):
         self._clicks.clear()
         self._updating = True
         try:
+            css = self._widget(("style",), widgets.HTML, value=STYLE)
+            css.layout.display = "none"
             if frame.root is not None:
                 children = (self._element(frame.root, ("root", frame.root.type), None),)
             elif not frame.program.final:
                 children = (self._placeholder(("pending-root",)),)
+            elif frame.errors:
+                status = self._html(
+                    ("error",), f'<span role="alert">{escape(frame.errors[0].message)}</span>'
+                )
+                status.add_class("openui-field-error")
+                children = (status,)
             else:
                 children = ()
-            self._set_children(self, children)
+            self._set_children(self, (css, *children))
         finally:
             self._updating = False
         for path in self._widgets.keys() - self._seen:
@@ -218,7 +230,9 @@ class Renderer(widgets.VBox):
         return widget
 
     def _placeholder(self, path: _Path) -> widgets.HTML:
-        return self._html(path, '<span role="status" aria-label="Loading">…</span>')
+        return self._html(
+            path, '<span class="openui-pending" role="status" aria-label="Loading">…</span>'
+        )
 
     def _cancel_dismissal(self, path: _Path) -> None:
         if timer := self._dismissals.pop(path, None):
@@ -259,6 +273,12 @@ class Renderer(widgets.VBox):
         props = node.props
         if node.type in {"Stack", "Card", "Form", "Buttons"}:
             widget = self._widget(path, widgets.Box)
+            widget.add_class("openui-box")
+            for gap in _GAPS:
+                self._toggle_class(widget, f"openui-gap-{gap}", props.get("gap") == gap)
+            if node.type == "Card":
+                self._toggle_class(widget, "openui-card", props.get("variant") != "clear")
+                self._toggle_class(widget, "openui-card-sunk", props.get("variant") == "sunk")
             if node.type == "Form":
                 form = string(props.get("name"))
             children = self._children((*path, "children"), props.get("children"), form)
@@ -281,10 +301,7 @@ class Renderer(widgets.VBox):
                 "around": "space-around",
                 "evenly": None,
             }.get(justify, justify)
-            if justify == "evenly":
-                widget.add_class("openui-justify-evenly")
-            else:
-                widget.remove_class("openui-justify-evenly")
+            self._toggle_class(widget, "openui-justify-evenly", justify == "evenly")
             self._set_children(widget, children)
         elif node.type == "Button":
             widget = self._button(path, props, form)
@@ -301,6 +318,13 @@ class Renderer(widgets.VBox):
         widget._openui_component_id = node.component_id
         return widget
 
+    @staticmethod
+    def _toggle_class(widget: widgets.DOMWidget, name: str, enabled: bool) -> None:
+        if enabled:
+            widget.add_class(name)
+        else:
+            widget.remove_class(name)
+
     def _button(
         self,
         path: _Path,
@@ -311,6 +335,9 @@ class Renderer(widgets.VBox):
         before: Callable[[], None] | None = None,
     ) -> widgets.Button:
         widget = self._widget(path, widgets.Button)
+        widget.add_class("openui-button")
+        widget.layout.width = "fit-content"
+        widget.layout.height = "auto"
         label = string(props.get("label"))
         widget.description = label or "…"
         primary = props.get("variant", "primary") == "primary"
@@ -345,6 +372,7 @@ class Renderer(widgets.VBox):
 
     def _table(self, path: _Path, columns: list[Any], form: str | None) -> widgets.Widget:
         table = self._widget(path, widgets.GridBox)
+        table.add_class("openui-table")
         columns = [
             col.props if isinstance(col, Element) else {}
             for col in columns
@@ -356,11 +384,14 @@ class Renderer(widgets.VBox):
             )
             for index, col in enumerate(columns)
         ]
+        for header in headers:
+            header.add_class("openui-table-header")
         data = [col.get("data") if isinstance(col.get("data"), list) else [] for col in columns]
         cells = []
         for row in range(max(map(len, data), default=0)):
             for index, column in enumerate(data):
                 cell = self._widget((*path, "cell", row, index), widgets.VBox)
+                cell.add_class("openui-table-cell")
                 value = column[row] if row < len(column) else None
                 self._set_children(cell, self._children((*path, "data", row, index), value, form))
                 cells.append(cell)
