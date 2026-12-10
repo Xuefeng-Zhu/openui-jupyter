@@ -197,8 +197,6 @@ def value_matches(value: Any, schema: Schema, library: LibrarySpec, *, final: bo
     """Check a runtime value, including nested data and the language's special slots."""
     schema = library.data_schema(schema)
     slot = library.slot(schema)
-    if value is None:
-        return True
     if slot == "component":
         return isinstance(value, Element)
     if slot == "action":
@@ -215,7 +213,11 @@ def value_matches(value: Any, schema: Schema, library: LibrarySpec, *, final: bo
     if not scalar_matches(value, schema, final=final):
         return False
     if isinstance(value, list) and isinstance(items := schema.get("items"), dict):
-        return all(value_matches(item, items, library, final=final) for item in value)
+        return all(
+            (item is None and library.slot(items) == "component")
+            or value_matches(item, items, library, final=final)
+            for item in value
+        )
     if isinstance(value, dict):
         props = schema.get("properties", {})
         if any(name not in value for name in schema.get("required", ())):

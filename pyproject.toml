@@ -7,6 +7,7 @@ name = "openui-jupyter"
 version = "0.1.0"
 description = "OpenUI Lang for Jupyter"
 requires-python = ">=3.10"
+dependencies = ["pyuca>=1.2"]
 license = "MIT"
 license-files = ["LICENSE", "tests/fixtures/LICENSE"]
 
