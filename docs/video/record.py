@@ -111,7 +111,9 @@ def jupyter(work: Path, live: bool = False) -> Iterator[str]:
                     time.sleep(0.25)
             else:
                 raise RuntimeError(f"JupyterLab did not start. See {log_path}")
-            yield f"{base}/lab/tree/demo-video.ipynb?token={TOKEN}"
+            route = "lab/workspaces/video" if live else "lab/tree/demo-video.ipynb"
+            query = f"token={TOKEN}&reset" if live else f"token={TOKEN}"
+            yield f"{base}/{route}?{query}"
         finally:
             if server.poll() is None:
                 server.terminate()
@@ -334,20 +336,34 @@ async def record(url: str, work: Path, preview: bool, live: str | None = None) -
             print("Loading JupyterLab", flush=True)
             await page.goto(url, wait_until="domcontentloaded", timeout=120_000)
             if live:
+                page.on("response", lambda response: print(
+                    f"JupyterLab HTTP {response.status}: {response.url.split('?')[0]}", flush=True
+                ) if response.status >= 400 else None)
                 await page.wait_for_function(
                     "window.jupyterapp?.commands.hasCommand('docmanager:open')",
                     timeout=90_000,
                 )
+                print("Opening the demo notebook", flush=True)
                 await page.evaluate("""() => {
                     const app = window.jupyterapp;
-                    if (app.shell.currentWidget?.context?.path !== 'demo-video.ipynb') {
-                        void app.commands.execute('docmanager:open', {path: 'demo-video.ipynb'});
-                    }
+                    void app.commands.execute('docmanager:open', {path: 'demo-video.ipynb'});
                 }""")
-            await page.wait_for_function(
-                "window.jupyterapp?.shell.currentWidget?.content?.widgets?.length === 6",
-                timeout=180_000,
-            )
+                await page.wait_for_function("""() => {
+                    const app = window.jupyterapp;
+                    const panel = Array.from(app.shell.widgets('main')).find(
+                        widget => widget.context?.path === 'demo-video.ipynb'
+                    );
+                    if (panel?.content?.widgets?.length !== 6) return false;
+                    if (app.shell.currentWidget === panel) return true;
+                    app.shell.activateById(panel.id);
+                    return false;
+                }""", polling=250, timeout=60_000)
+            else:
+                await page.wait_for_function(
+                    "window.jupyterapp?.shell.currentWidget?.content?.widgets?.length === 6",
+                    timeout=90_000,
+                )
+            print("Waiting for the notebook kernel", flush=True)
             await page.evaluate(
                 """async (markup) => {
                   const app = window.jupyterapp;
