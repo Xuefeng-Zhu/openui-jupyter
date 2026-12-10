@@ -1,9 +1,12 @@
 import asyncio
 import json
+import subprocess
+import sys
 
 import httpx
 import ipywidgets as widgets
 import pandas as pd
+import pytest
 
 from openui_jupyter.chat import Chat
 from openui_jupyter.llm import LLM
@@ -16,6 +19,45 @@ def descendants(widget, cls):
     if isinstance(widget, widgets.Box):
         for child in widget.children:
             yield from descendants(child, cls)
+
+
+def test_renderer_can_survive_until_python_exits():
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            'from openui_jupyter.render import Renderer; view = Renderer(); '
+            'view.set_response("root = Stack([])")',
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "Exception ignored in" not in result.stderr
+    assert "was never awaited" not in result.stderr
+
+
+def test_streaming_bar_chart_opens_with_scales(monkeypatch):
+    bqplot = pytest.importorskip("bqplot")
+    original_open = bqplot.Bars.open
+    opened = []
+
+    def record_scales(mark):
+        opened.append((mark, set(mark.scales)))
+        original_open(mark)
+
+    monkeypatch.setattr(bqplot.Bars, "open", record_scales)
+    view = Renderer()
+    try:
+        view.push('root = Stack([BarChart(["Mon", "Tue"], [series])])\n')
+        view.push('series = Series("Orders", [4, 7])')
+        view.end()
+        [(mark, scales)] = opened
+        assert scales == {"x", "y"}
+        assert mark.y.tolist() == [[4.0, 7.0]]
+        assert (mark.scales["y"].min, mark.scales["y"].max) == (0.0, 7.0)
+    finally:
+        view.close()
 
 
 def test_native_form_runs_mutation_and_exposes_values():

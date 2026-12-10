@@ -175,18 +175,28 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
                     axis.orientation = orientation
                     axes.append(axis)
             if chart.kind in {"BarChart", "HorizontalBarChart", "SingleStackedBarChart"}:
-                bars = view._widget((*path, "bars"), bq.Bars)
+                # bqplot computes domains when it opens the mark's widget model.
+                bars = view._widget((*path, "bars"), bq.Bars, scales=scales)
+                stacked = chart.variant == "stacked" or chart.kind == "SingleStackedBarChart"
+                values = [
+                    [value if math.isfinite(value) else 0.0 for value in series.y]
+                    for series in chart.series
+                ]
+                lower = upper = None
+                if values and not stacked:
+                    # The grouped bar mark does not include its values in the y domain.
+                    lower = min(0.0, min(map(min, values)))
+                    upper = max(0.0, max(map(max, values)))
+                    if lower == upper:
+                        upper = 1.0
+                with y.hold_sync():
+                    y.min, y.max = lower, upper
                 with bars.hold_sync():
-                    bars.scales = scales
                     bars.x = chart.series[0].x if chart.series else []
-                    bars.y = [series.y for series in chart.series]
+                    bars.y = values
                     bars.labels = [series.name for series in chart.series]
                     bars.display_legend = len(chart.series) > 1
-                    bars.type = (
-                        "stacked"
-                        if chart.variant == "stacked" or chart.kind == "SingleStackedBarChart"
-                        else "grouped"
-                    )
+                    bars.type = "stacked" if stacked else "grouped"
                     bars.orientation = "horizontal" if horizontal else "vertical"
                     bars.colors = list(_PALETTE)
                     bars.tooltip = view._widget(
@@ -195,16 +205,19 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
                 marks.append(bars)
             else:
                 for index, series in enumerate(chart.series):
-                    mark = view._widget((*path, "mark", index), bq.Scatter if scatter else bq.Lines)
+                    mark_scales = scales
+                    if scatter:
+                        size = view._widget((*path, "size", index), bq.LinearScale)
+                        mark_scales = {**scales, "size": size}
+                    mark = view._widget(
+                        (*path, "mark", index), bq.Scatter if scatter else bq.Lines, scales=mark_scales
+                    )
                     with mark.hold_sync():
-                        mark.scales = scales
                         mark.x, mark.y = series.x, series.y
                         mark.labels = [series.name]
                         mark.colors = [_PALETTE[index % len(_PALETTE)]]
                         mark.display_legend = len(chart.series) > 1
                         if scatter:
-                            size = view._widget((*path, "size", index), bq.LinearScale)
-                            mark.scales = {**scales, "size": size}
                             mark.size = series.sizes
                             mark.tooltip = view._widget(
                                 (*path, "point-tooltip", index), bq.Tooltip, fields=["x", "y"]

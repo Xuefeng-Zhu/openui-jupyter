@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import sys
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -184,7 +185,7 @@ class Renderer(widgets.VBox):
         await self.runtime.aclose()
 
     def close(self) -> None:
-        if not self._close_widgets():
+        if sys.is_finalizing() or not self._close_widgets():
             return
         try:
             loop = asyncio.get_running_loop()
