@@ -16,7 +16,7 @@ render = ["ipywidgets>=8", "markdown-it-py>=3", "matplotlib>=3.7"]
 charts = ["openui-jupyter[render]", "bqplot>=0.12"]
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.11"]
+dev = ["openui-jupyter[render]", "pytest>=8", "ruff>=0.11"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/openui_jupyter"]

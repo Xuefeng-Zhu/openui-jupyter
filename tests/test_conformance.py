@@ -1,11 +1,15 @@
 """Run the upstream OpenUI Lang 1.0 program and interaction fixtures."""
 
+import asyncio
 import json
+from copy import deepcopy
 from pathlib import Path
 
+import ipywidgets as widgets
 import pytest
 
 from openui_jupyter import lang
+from openui_jupyter.render import Renderer
 
 FIXTURES = Path(__file__).parent / "fixtures" / "1.0"
 CASES = sorted(path.parent for path in FIXTURES.glob("*/*/expected.json"))
@@ -96,16 +100,79 @@ def test_level_two(case, library):
     fixture = json_file(case / "interactions.json")
     program = lang.parse(read(case / "input.oui"), library)
     result = lang.replay(program, library, fixture["interactions"], functions=functions())
-    expected = fixture["expected"]
-    assert len(result.events) == len(expected["events"])
-    for actual, fields in zip(result.events, expected["events"], strict=True):
+    calls = [
+        call
+        for i, call in enumerate(result.tool_calls)
+        if not i or call != result.tool_calls[i - 1]
+    ]
+    check_interactions(fixture["expected"], result.events, result.state, calls)
+
+
+def check_interactions(expected, events, state, calls):
+    assert len(events) == len(expected["events"])
+    for actual, fields in zip(events, expected["events"], strict=True):
         assert {key: actual.get(key) for key in fields} == fields
     for key, value in expected.get("state", {}).items():
-        assert result.state[key] == value
+        assert state[key] == value
     if "toolCalls" in expected:
-        calls = [
-            call
-            for i, call in enumerate(result.tool_calls)
-            if not i or call != result.tool_calls[i - 1]
-        ]
         assert calls == expected["toolCalls"]
+
+
+def native_widget(root, name, widget_type):
+    if isinstance(root, widget_type) and getattr(root, "_openui_component_id", None) == name:
+        return root
+    for child in getattr(root, "children", ()):
+        found = native_widget(child, name, widget_type)
+        if found is not None:
+            return found
+    return None
+
+
+@pytest.mark.parametrize("case", INTERACTIONS, ids=case_id)
+def test_level_two_widgets(case, library):
+    fixture = json_file(case / "interactions.json")
+
+    async def run():
+        events, calls = [], []
+        tools = lang.CallableTools()
+
+        def register(step):
+            name, result = step["tool"], step["result"]
+
+            async def tool(args):
+                calls.append({"tool": name, "args": deepcopy(args)})
+                return deepcopy(result)
+
+            tools.tools[name] = tool
+
+        steps = fixture["interactions"]
+        first_action = next((i for i, step in enumerate(steps) if "tool" not in step), len(steps))
+        for step in steps[:first_action]:
+            register(step)
+
+        renderer = Renderer(
+            library=library, tools=tools, functions=functions(), on_action=events.append
+        )
+        try:
+            renderer.set_response(read(case / "input.oui"))
+            await renderer.wait_idle()
+            for step in steps[first_action:]:
+                if "type" in step:
+                    name, value = step["type"]
+                    widget = native_widget(renderer, name, (widgets.Text, widgets.Dropdown))
+                    assert widget is not None, name
+                    widget.value = value
+                elif "click" in step:
+                    widget = native_widget(renderer, step["click"], widgets.Button)
+                    assert widget is not None and not widget.disabled, step["click"]
+                    widget.click()
+                else:
+                    assert "tool" in step, step
+                    register(step)
+                await renderer.wait_idle()
+            check_interactions(fixture["expected"], events, renderer.runtime.state, calls)
+            assert not any(error.code == "render-error" for error in renderer.runtime.frame.errors)
+        finally:
+            await renderer.aclose()
+
+    asyncio.run(run())

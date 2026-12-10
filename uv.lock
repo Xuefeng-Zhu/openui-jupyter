@@ -1234,6 +1234,7 @@ render = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "openui-jupyter", extra = ["render"] },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -1251,6 +1252,7 @@ provides-extras = ["render", "charts"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "openui-jupyter", extras = ["render"] },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.11" },
 ]
