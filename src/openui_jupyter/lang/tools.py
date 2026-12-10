@@ -161,6 +161,12 @@ class ToolManager:
             if item.error
         )
 
+    def retry_query(self, name: str) -> None:
+        query = self._queries.get(name)
+        if query is not None and query.error is not None and query.task is None:
+            self.refresh(force=name)
+            self.publish()
+
     def refresh(self, force: str | None = None) -> None:
         if (
             self._loop is None

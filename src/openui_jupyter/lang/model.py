@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from .syntax import Expr, Statement
 
-ErrorSource = Literal["parser", "runtime", "query", "mutation"]
+ErrorSource = Literal["parser", "runtime", "query", "mutation", "stream"]
 
 
 @dataclass(frozen=True)

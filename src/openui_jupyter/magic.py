@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import asyncio
-from html import escape
 
 import httpx
-import ipywidgets as widgets
 from IPython.core.error import UsageError
 from IPython.core.magic import Magics, cell_magic, magics_class
 from IPython.core.magic_arguments import argument, magic_arguments, parse_argstring
@@ -46,18 +44,19 @@ class OpenUIMagics(Magics):
             display(view)
             return
 
-        status = widgets.HTML()
-        status.layout.display = "none"
-        display(widgets.VBox((view, status)))
+        display(view)
         llm = LLM(model=args.model, base_url=args.base_url, preset=args.preset)
 
         async def render() -> None:
             try:
                 await llm.render(view, cell)
-                await view.wait_idle()
             except (CompletionError, httpx.HTTPError, ValueError) as exc:
-                status.value = f'<p role="alert">{escape(str(exc))}</p>'
-                status.layout.display = ""
+                view.fail_stream(exc)
+            except (Exception, asyncio.CancelledError) as exc:
+                view.fail_stream(exc)
+                raise
+            else:
+                await view.wait_idle()
 
         try:
             loop = asyncio.get_running_loop()

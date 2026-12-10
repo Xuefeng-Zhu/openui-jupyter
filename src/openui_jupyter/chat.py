@@ -84,9 +84,8 @@ class Chat(widgets.VBox):
             self.input.disabled = self.send.disabled = True
             view = Renderer(tools=self._tools, on_action=self._follow_up)
             heading = widgets.HTML(f"<p><strong>You</strong> {escape(label)}</p>")
-            status = widgets.HTML(layout=widgets.Layout(display="none"))
             self._answers.append(view)
-            self._history.children = (*self._history.children, heading, view, status)
+            self._history.children = (*self._history.children, heading, view)
             if self._errors:
                 content += "\nOpenUI errors from the previous answer = " + json.dumps(self._errors)
             user: Message = {"role": "user", "content": content}
@@ -97,9 +96,8 @@ class Chat(widgets.VBox):
                 self._messages.extend((user, answer))
                 self._errors = [error.as_dict() for error in view.runtime.frame.errors]
                 return view
-            except _REQUEST_ERRORS as exc:
-                status.value = f'<p role="alert">{escape(str(exc))}</p>'
-                status.layout.display = ""
+            except (Exception, asyncio.CancelledError) as exc:
+                view.fail_stream(exc)
                 raise
             finally:
                 self._active = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator, Sequence
@@ -101,8 +102,10 @@ class LLM:
             if response.headers.get("content-type", "").split(";")[0] != "text/event-stream":
                 raise CompletionError("Expected a text/event-stream Chat Completions response.")
             received_text = False
+            finished = False
             async for event in _events(response):
                 if event.strip() == "[DONE]":
+                    finished = True
                     break
                 try:
                     chunk = json.loads(event)
@@ -112,6 +115,8 @@ class LLM:
                         raise CompletionError(f"Completion stream error: {message}")
                     for choice in chunk.get("choices") or ():
                         if choice.get("index", 0) == 0:
+                            if choice.get("finish_reason") is not None:
+                                finished = True
                             if content := (choice.get("delta") or {}).get("content"):
                                 if not isinstance(content, str):
                                     raise TypeError("Expected a string delta")
@@ -121,6 +126,8 @@ class LLM:
                     raise CompletionError("Invalid JSON event in Chat Completions stream.") from exc
             if not received_text:
                 raise CompletionError("The completion stream returned no text.")
+            if not finished:
+                raise CompletionError("The completion stream ended before the provider finished.")
 
     async def render(
         self,
@@ -133,9 +140,13 @@ class LLM:
         if system_prompt is None:
             system_prompt = prompt(tools=view.tool_descriptions)
         parts: list[str] = []
-        async with aclosing(self.stream(messages, system_prompt=system_prompt)) as deltas:
-            async for delta in deltas:
-                parts.append(delta)
-                view.push(delta)
+        try:
+            async with aclosing(self.stream(messages, system_prompt=system_prompt)) as deltas:
+                async for delta in deltas:
+                    parts.append(delta)
+                    view.push(delta)
+        except (Exception, asyncio.CancelledError) as exc:
+            view.fail_stream(exc)
+            raise
         view.end()
         return "".join(parts)

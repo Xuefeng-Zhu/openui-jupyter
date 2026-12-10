@@ -214,6 +214,10 @@ class Runtime:
         """Return host-only loading, refetching, and error metadata for a query."""
         return self._tools.query_status(name)
 
+    def retry_query(self, name: str) -> None:
+        """Retry a failed query after start(), keeping its last result and error meanwhile."""
+        self._tools.retry_query(name)
+
     def render_view(self, renderer: Callable[[Frame], _View]) -> _View | None:
         """Render using a host adapter, preserving its last good view on failure."""
         frame = self.frame

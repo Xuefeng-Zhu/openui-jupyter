@@ -43,7 +43,22 @@ view.end()
 ```
 
 Use `view.set_response(program)` for a complete response or `await view.wait_idle()`
-to wait for any active queries and actions.
+to wait for any active queries and actions. Unresolved children appear as their
+references resolve, and a selected tab or accordion page stays selected when
+earlier siblings arrive.
+
+### Errors and retry
+
+Query and render failures appear above the widget content. A failed query keeps
+its last successful result or its declared default. Use **Retry** after the tool
+is available again.
+
+`Renderer(on_error=callback)` or `view.on_error(callback)` receives a tuple of
+`OpenUIError` objects whenever the diagnostics change. Each error carries a
+`source`, `code`, and `message`, plus a statement ID or tool name when available.
+An empty tuple signals full recovery. If a model stream is interrupted,
+`view.stream_status` becomes `"failed"`. Any partial answer stays visible with
+its actions and queries disabled.
 
 ## Cell magic
 

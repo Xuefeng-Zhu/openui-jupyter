@@ -7,9 +7,10 @@ import inspect
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from html import escape
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 import ipywidgets as widgets
 
@@ -26,6 +27,7 @@ from .lang import (
     Field,
     Kind,
     LibrarySpec,
+    OpenUIError,
     Runtime,
     StreamingParser,
 )
@@ -38,6 +40,7 @@ from .tools import NotebookTools, Tools
 
 _Path = tuple[str | int, ...]
 _Widget = TypeVar("_Widget", bound=widgets.Widget)
+_ErrorHandler = Callable[[tuple[OpenUIError, ...]], None]
 _GAPS = ("none", "xs", "s", "l", "xl", "2xl")
 
 
@@ -72,6 +75,7 @@ class Renderer(widgets.VBox):
         namespace: Mapping[str, Any] | None = None,
         on_action: Callable[[dict[str, Any]], Any] | None = None,
         functions: Mapping[str, Function] | None = None,
+        on_error: _ErrorHandler | None = None,
     ):
         super().__init__()
         self.add_class("openui-renderer")
@@ -85,6 +89,12 @@ class Renderer(widgets.VBox):
         self._action_handlers: list[Callable[[dict[str, Any]], Any]] = []
         if on_action is not None:
             self.on_action(on_action)
+        self._error_handlers: list[_ErrorHandler] = []
+        if on_error is not None:
+            self.on_error(on_error)
+        self._errors: tuple[OpenUIError, ...] = ()
+        self._stream_error: OpenUIError | None = None
+        self._stream_status: Literal["idle", "streaming", "complete", "failed"] = "idle"
         self.runtime = Runtime(
             library,
             tools=self._tools,
@@ -100,6 +110,12 @@ class Renderer(widgets.VBox):
         self._loop: asyncio.AbstractEventLoop | None = None
         self._actions: set[asyncio.Task[None]] = set()
         self._dismissals: dict[_Path, asyncio.TimerHandle] = {}
+        self._content: tuple[widgets.Widget, ...] = ()
+        self._last_drawn: Frame | None = None
+        self._status = widgets.VBox()
+        self._status_message = widgets.HTML()
+        self._status_message.add_class("openui-field-error")
+        self._retries: dict[str, widgets.Button] = {}
         self._unsubscribe = self.runtime.subscribe(self._render)
 
     @property
@@ -126,6 +142,19 @@ class Renderer(widgets.VBox):
         elif not remove:
             self._action_handlers.append(callback)
 
+    def on_error(self, callback: _ErrorHandler, *, remove: bool = False) -> None:
+        """Listen for changed error snapshots. An empty tuple signals full recovery."""
+        if callback in self._error_handlers:
+            if remove:
+                self._error_handlers.remove(callback)
+        elif not remove:
+            self._error_handlers.append(callback)
+
+    @property
+    def stream_status(self) -> Literal["idle", "streaming", "complete", "failed"]:
+        """Report the lifecycle of the response fed to this view."""
+        return self._stream_status
+
     async def _notify_action(self, event: dict[str, Any]) -> None:
         for handler in tuple(self._action_handlers):
             result = handler(event)
@@ -134,16 +163,35 @@ class Renderer(widgets.VBox):
 
     def push(self, chunk: str) -> None:
         """Append a chunk. After end(), the next chunk starts a fresh response."""
+        self._stream_error = None
+        self._stream_status = "streaming"
         self._load(self._parser.push(chunk))
 
     def end(self) -> None:
         """Finalize the current response and enable actions and queries."""
+        if self._stream_status == "failed":
+            return
+        self._stream_status = "complete"
         self._load(self._parser.end())
 
     def set_response(self, text: str) -> None:
         """Replace the source with a complete response."""
+        self._stream_error = None
+        self._stream_status = "complete"
         self._parser = StreamingParser(self.runtime.library)
         self._load(self._parser.push(text, final=True))
+
+    def fail_stream(self, error: BaseException) -> None:
+        """Show an interrupted response as failed and leave its partial UI visible."""
+        if self.comm is None:
+            return
+        message = str(error) or "request cancelled"
+        failure = OpenUIError("stream", "stream-error", f"Response interrupted: {message}")
+        if self._stream_error != failure:
+            self._stream_error = failure
+            self._stream_status = "failed"
+            self._parser = StreamingParser(self.runtime.library)
+            self._render()
 
     def _load(self, program: Program) -> None:
         self.runtime.load(program)
@@ -202,10 +250,16 @@ class Renderer(widgets.VBox):
             self._controls.clear()
             self._clicks.clear()
             self._action_handlers.clear()
+            self._error_handlers.clear()
             for timer in self._dismissals.values():
                 timer.cancel()
             self._dismissals.clear()
             self.children = ()
+            self._content = ()
+            self._last_drawn = None
+            for widget in (self._status, self._status_message, *self._retries.values()):
+                self._dispose(widget)
+            self._retries.clear()
             for widget in self._widgets.values():
                 self._dispose(widget)
             self._widgets.clear()
@@ -213,36 +267,103 @@ class Renderer(widgets.VBox):
         self.layout.close()
         return unsubscribe is not None
 
-    def _render(self, _frame: Frame) -> None:
+    def _render(self, _frame: Frame | None = None) -> None:
         self.runtime.render_view(self._draw)
+        frame = self.runtime.frame
+        errors = (
+            tuple(
+                error
+                for error in frame.errors
+                if frame.program.final or error.code == "render-error"
+            )
+            if frame is not None
+            else ()
+        )
+        if self._stream_error is not None:
+            errors += (self._stream_error,)
+        self._show_status(errors)
+        if errors != self._errors:
+            self._errors = errors
+            for callback in tuple(self._error_handlers):
+                try:
+                    callback(errors)
+                except Exception:
+                    self.log.exception("OpenUI error callback failed")
 
-    def _draw(self, frame: Frame) -> Renderer:
+    def _show_status(self, errors: tuple[OpenUIError, ...]) -> None:
+        visible = tuple(error for error in errors if error.severity != "warning")
+        queries = {
+            error.statement_id: self.runtime.query_status(error.statement_id)
+            for error in visible
+            if error.source == "query" and error.statement_id is not None
+        }
+        for name, status in queries.items():
+            if name not in self._retries:
+                button = self._retries[name] = widgets.Button(layout=widgets.Layout(width="auto"))
+                button.on_click(lambda _, name=name: self._retry_clicked(name))
+            button = self._retries[name]
+            button.description = "Retry" if len(queries) == 1 else f"Retry {name}"
+            button.tooltip = f"Retry query {name}"
+            button.disabled = status["__openui_loading"] or status["__openui_refetching"]
+        for name in self._retries.keys() - queries.keys():
+            self._dispose(self._retries.pop(name))
+        status_widgets: tuple[widgets.Widget, ...] = ()
+        if visible:
+            messages = "".join(f"<div>{escape(error.message)}</div>" for error in visible)
+            self._status_message.value = f'<div role="alert">{messages}</div>'
+            self._set_children(self._status, (self._status_message, *self._retries.values()))
+            status_widgets = (self._status,)
+        else:
+            self._set_children(self._status, ())
+        self._set_children(self, (*status_widgets, *self._content))
+
+    def _retry_clicked(self, name: str) -> None:
+        async def retry() -> None:
+            self._start()
+            self.runtime.retry_query(name)
+            await self.runtime.wait_idle()
+
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(retry())
+        else:
+            self._track_action(loop.create_task(retry()))
+
+    def _draw(self, frame: Frame) -> None:
+        try:
+            self._content = self._paint(frame)
+        except Exception:
+            if self._last_drawn is not None:
+                # A failed frame can already have changed models shared with the last view.
+                with suppress(Exception):
+                    self._content = self._paint(self._last_drawn)
+            raise
+        self._last_drawn = frame
+
+    def _paint(self, frame: Frame) -> tuple[widgets.Widget, ...]:
         self._seen.clear()
-        self._controls.clear()
-        self._clicks.clear()
+        controls, clicks = self._controls, self._clicks
+        self._controls, self._clicks = {}, {}
         self._updating = True
         try:
             css = self._widget(("style",), widgets.HTML, value=STYLE)
             css.layout.display = "none"
             if frame.root is not None:
                 children = (self._element(frame.root, ("root", frame.root.type), None),)
-            elif not frame.program.final:
+            elif not frame.program.final and self._stream_error is None:
                 children = (self._placeholder(("pending-root",)),)
-            elif frame.errors:
-                status = self._html(
-                    ("error",), f'<span role="alert">{escape(frame.errors[0].message)}</span>'
-                )
-                status.add_class("openui-field-error")
-                children = (status,)
             else:
                 children = ()
-            self._set_children(self, (css, *children))
+        except Exception:
+            self._controls, self._clicks = controls, clicks
+            raise
         finally:
             self._updating = False
         for path in self._widgets.keys() - self._seen:
             self._dispose(self._widgets.pop(path))
             self._cancel_dismissal(path)
-        return self
+        return (css, *children)
 
     @staticmethod
     def _dispose(widget: widgets.Widget) -> None:
@@ -488,9 +609,11 @@ class Renderer(widgets.VBox):
             asyncio.run(self._dispatch(click, fields, wait=True))
         else:
             # Widget callbacks land on the kernel loop.
-            task = loop.create_task(self._dispatch(click, fields))
-            self._actions.add(task)
-            task.add_done_callback(self._actions.discard)
+            self._track_action(loop.create_task(self._dispatch(click, fields)))
+
+    def _track_action(self, task: asyncio.Task[None]) -> None:
+        self._actions.add(task)
+        task.add_done_callback(self._actions.discard)
 
     async def _dispatch(
         self, click: _Click, fields: tuple[Field, ...], *, wait: bool = False
@@ -505,4 +628,4 @@ class Renderer(widgets.VBox):
             if wait:
                 await self.runtime.wait_idle(include_events=True)
         finally:
-            self.runtime.render_view(self._draw)
+            self._render()

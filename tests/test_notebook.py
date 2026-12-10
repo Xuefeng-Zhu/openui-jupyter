@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from openui_jupyter.chat import Chat
+from openui_jupyter.lang import CallableTools
 from openui_jupyter.llm import LLM
 from openui_jupyter.render import Renderer
 
@@ -149,7 +150,7 @@ def test_streaming_omits_unresolved_array_children_and_keeps_existing_models():
         assert any(pending in item.value for item in descendants(view, widgets.HTML))
 
         view.push(
-            'dashboard = Stack([later, ready, table])\n'
+            "dashboard = Stack([later, ready, table])\n"
             'ready = Button("Ready")\n'
             'table = Table([column, Col("Second", [2])])\n'
         )
@@ -179,7 +180,7 @@ def test_prepended_page_preserves_models_and_selection(panel, item):
     try:
         kind = "Tabs" if panel is widgets.Tab else "Accordion"
         view.push(
-            f'root = {kind}([first, page, page])\n'
+            f"root = {kind}([first, page, page])\n"
             f'page = {item}("page", "Existing", [TextContent("Content")])\n'
         )
         navigation = next(descendants(view, panel))
@@ -282,6 +283,83 @@ data = Query("query_sales", {where: {team: "Lab"}, columns: ["amount"], limit: 1
             await view.aclose()
 
     asyncio.run(run())
+
+
+def test_query_error_keeps_content_and_can_retry_after_tool_registration():
+    provider = CallableTools()
+    errors = []
+    view = Renderer(tools=provider, on_error=errors.append)
+    try:
+        view.set_response(
+            "root = TextContent(report)\n"
+            'report = Query("report", {refresh: $refresh}, "Default report")'
+        )
+        content = view.children[-1]
+        assert "Default report" in content.value
+        assert any("No tool named" in item.value for item in descendants(view, widgets.HTML))
+        [(missing,)] = errors
+        assert (missing.source, missing.code, missing.statement_id, missing.tool_name) == (
+            "query",
+            "tool-not-found",
+            "report",
+            "report",
+        )
+        retry = next(descendants(view, widgets.Button))
+        assert retry.description == "Retry"
+
+        provider.tools["report"] = lambda _: "Live report"
+        retry.click()
+        assert view.children[-1] is content
+        assert "Live report" in content.value
+        assert not list(descendants(view, widgets.Button))
+        assert errors == [(missing,), ()]
+
+        def fail(_args):
+            raise ValueError("Service <offline>")
+
+        provider.tools["report"] = fail
+
+        async def refetch():
+            view.runtime.start()
+            view.runtime.set_state("$refresh", True)
+            await view.wait_idle()
+
+        asyncio.run(refetch())
+        assert view.children[-1] is content
+        assert "Live report" in content.value
+        assert any("&lt;offline&gt;" in item.value for item in descendants(view, widgets.HTML))
+    finally:
+        view.close()
+
+
+def test_render_failure_keeps_the_previous_content_and_reports_recovery(monkeypatch):
+    errors = []
+    view = Renderer(on_error=errors.append)
+    try:
+        view.set_response('root = Stack([TextContent("Last good content"), TextContent("Tail")])')
+        content = view.children[-1].children[0]
+        render_element = view._element
+
+        def fail(node, path, form):
+            if node.props.get("text") == "Broken":
+                raise ValueError("Could not draw")
+            return render_element(node, path, form)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(view, "_element", fail)
+            view.set_response('root = Stack([TextContent("New content"), TextContent("Broken")])')
+        assert view.children[-1].children[0] is content
+        assert "Last good content" in content.value
+        [(error,)] = errors
+        assert error.code == "render-error"
+        assert any("Could not draw" in item.value for item in descendants(view, widgets.HTML))
+
+        view.set_response('root = Stack([TextContent("Recovered"), TextContent("Tail")])')
+        assert "Recovered" in content.value
+        assert errors[-1] == ()
+        assert all("Could not draw" not in item.value for item in descendants(view, widgets.HTML))
+    finally:
+        view.close()
 
 
 def test_chat_action_streams_new_answer_with_form_context_and_history():
