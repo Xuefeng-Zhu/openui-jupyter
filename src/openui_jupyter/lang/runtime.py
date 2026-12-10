@@ -303,7 +303,9 @@ class Runtime:
                             severity="warning",
                         )
                     )
-                elif not isinstance(entry.value, Discard):
+                elif not isinstance(entry.value, Discard) and not any(
+                    error.code == "no-root" for error in program.errors
+                ):
                     source = "parser" if isinstance(entry.value, (Literal, Ref)) else "runtime"
                     errors.append(
                         OpenUIError(

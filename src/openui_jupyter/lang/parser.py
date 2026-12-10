@@ -472,6 +472,22 @@ def _non_values(statements: Mapping[str, Statement]) -> list[str]:
     return [name for name, statement in statements.items() if statement.kind != Kind.VALUE]
 
 
+def _static_non_component(entry: str, statements: Mapping[str, Statement]) -> bool:
+    seen: set[str] = set()
+    while entry in statements:
+        statement = statements[entry]
+        if statement.kind != Kind.VALUE:
+            return entry == "root"
+        value = statement.value
+        if not isinstance(value, Ref):
+            return isinstance(value, (Literal, Array, Object))
+        seen.add(entry)
+        entry = value.name
+        if entry.startswith("$") or entry in seen:
+            return False
+    return True
+
+
 def _program(
     statements: Mapping[str, Statement],
     library: LibrarySpec,
@@ -527,6 +543,10 @@ def _program(
         errors.append(OpenUIError("parser", "parse-failed", "No statements in the response"))
     elif final and entry is None:
         errors.append(OpenUIError("parser", "no-root", "No entry statement"))
+    elif final and entry is not None and _static_non_component(entry, compiled):
+        errors.append(
+            OpenUIError("parser", "no-root", "Entry does not evaluate to a component", entry)
+        )
     return Program(
         compiled,
         entry,
