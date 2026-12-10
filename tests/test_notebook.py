@@ -2,6 +2,8 @@ import asyncio
 import json
 import subprocess
 import sys
+from html import escape
+from xml.etree import ElementTree
 
 import httpx
 import ipywidgets as widgets
@@ -35,6 +37,108 @@ def test_renderer_can_survive_until_python_exits():
     )
     assert "Exception ignored in" not in result.stderr
     assert "was never awaited" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("name", "category", "resolved"),
+    [
+        ("map-pin", "", "map-pin"),
+        ("ambulance", "", "ambulance"),
+        ("MapPin", "", "map-pin"),
+        ("circleCheck", "", "circle-check"),
+        ("ArrowUp10", "", "arrow-up-1-0"),
+        ("Grid2x2", "", "grid-2x2"),
+        ("arrow-down-up", "", "arrow-down-up"),
+        ("down-up-arrow", "", "arrow-up-down"),
+        ("map-pin-extra", "", "map-pin"),
+        ("zigzag-unique", " Finance ", "dollar-sign"),
+        ('"></svg><img src=x onerror="alert(1)">', "", "circle-dot"),
+    ],
+)
+def test_lucide_icon_names_render_inline(name, category, resolved):
+    view = Renderer()
+    try:
+        view.set_response(f"root = Icon({json.dumps(name)}, {json.dumps(category)})")
+        markup = view.children[-1].value
+        assert markup.startswith("<svg ")
+        assert f'data-lucide="{resolved}"' in markup
+        assert f'aria-label="{escape(name)}"' in markup
+        assert 'stroke="currentColor"' in markup
+        assert "<img" not in markup
+        assert len(ElementTree.fromstring(markup)) > 0
+        assert not view.runtime.frame.errors
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize(
+    ("component", "icon", "title"),
+    [
+        ('IconText(Icon("MapPin"), "info", "md", "& Nearby", "Locations")', "map-pin", "& Nearby"),
+        ('Tag("& Ready", Icon("CircleCheck"))', "circle-check", "& Ready"),
+    ],
+)
+def test_lucide_icon_with_a_label(component, icon, title):
+    view = Renderer()
+    try:
+        view.set_response(f"root = {component}")
+        markup = view.children[-1].value
+        assert f'data-lucide="{icon}"' in markup
+        assert 'aria-hidden="true"' in markup
+        assert escape(title) in markup
+        assert not view.runtime.frame.errors
+    finally:
+        view.close()
+
+
+def test_lucide_icon_button_keeps_its_native_action():
+    events = []
+    view = Renderer(on_action=events.append)
+    try:
+        view.push('root = IconButton("Open details", glyph, @ToAssistant("Continue now"))\n')
+        view.push('glyph = Icon("ArrowRight")\n')
+        button = next(descendants(view, widgets.Button))
+        assert button.disabled
+        view.end()
+        assert next(descendants(view, widgets.Button)) is button
+        assert button.description == "Open details"
+        assert not button.disabled
+        assert any(
+            'data-lucide="arrow-right"' in item.value for item in descendants(view, widgets.HTML)
+        )
+        button.click()
+        assert [event["humanFriendlyMessage"] for event in events] == ["Continue now"]
+    finally:
+        view.close()
+
+
+def test_lucide_choice_icons_keep_native_form_values():
+    view = Renderer()
+    try:
+        view.set_response(
+            """root = Form("settings", Buttons([]), [FormControl("Mode", mode), FormControl("Sites", sites)])
+mode = Chips("mode", "single", [fast, slow, unavailable], {}, "fast")
+fast = ChipItem("fast", "Fast", Icon("Zap"))
+slow = ChipItem("slow", "Slow")
+unavailable = ChipItem("unavailable", "Unavailable", Icon("ban"), true)
+sites = OptionCards("sites", "multiple", [local, remote], {}, ["local"])
+local = OptionCard("local", "Local", "Nearby", Icon("MapPin"))
+remote = OptionCard("remote", "Remote", "Elsewhere", Icon("globe"))"""
+        )
+        assert not view.runtime.frame.errors
+        markup = "".join(item.value for item in descendants(view, widgets.HTML))
+        for icon in ("zap", "ban", "map-pin", "globe"):
+            assert f'data-lucide="{icon}"' in markup
+        fast, slow, unavailable, local, remote = descendants(view, widgets.ToggleButton)
+        assert fast.value and local.value and unavailable.disabled
+        slow.value = True
+        assert slow.value and not fast.value
+        remote.value = True
+        assert view.state["forms"]["settings"] == {"mode": "slow", "sites": ["local", "remote"]}
+        local.value = False
+        assert view.state["forms"]["settings"] == {"mode": "slow", "sites": ["remote"]}
+    finally:
+        view.close()
 
 
 def test_streaming_bar_chart_opens_with_scales(monkeypatch):

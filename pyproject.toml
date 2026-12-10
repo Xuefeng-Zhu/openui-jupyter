@@ -9,8 +9,8 @@ description = "Stream OpenUI Lang into native Jupyter widgets wired to Python"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["httpx>=0.27", "pyuca>=1.2"]
-license = "MIT"
-license-files = ["LICENSE", "tests/fixtures/LICENSE"]
+license = "MIT AND ISC"
+license-files = ["LICENSE", "tests/fixtures/LICENSE", "src/openui_jupyter/data/lucide-LICENSE"]
 keywords = ["openui", "jupyter", "ipywidgets", "generative-ui", "streaming"]
 classifiers = [
     "Framework :: Jupyter",

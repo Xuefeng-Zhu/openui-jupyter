@@ -276,6 +276,15 @@ class Renderer(widgets.VBox):
         widget.value = markup
         return widget
 
+    def _with_icon(self, path: _Path, button: widgets.DOMWidget, svg: str) -> widgets.Box:
+        wrapper = self._widget(path, widgets.HBox)
+        wrapper.add_class("openui-icon-control")
+        button.add_class("openui-icon-control-button")
+        icon = self._html((*path, "icon"), svg)
+        icon.add_class("openui-control-icon")
+        self._set_children(wrapper, (button, icon))
+        return wrapper
+
     def _placeholder(self, path: _Path) -> widgets.HTML:
         return self._html(
             path, '<span class="openui-pending" role="status" aria-label="Loading">…</span>'

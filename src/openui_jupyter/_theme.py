@@ -63,12 +63,22 @@ STYLE = """
 .openui-renderer .openui-thumbnail { width: 3.5rem; aspect-ratio: 1; object-fit: cover; }
 .openui-renderer .openui-gallery { display: flex; flex-wrap: wrap; gap: .5rem; }
 .openui-renderer .openui-gallery img { width: min(12rem, 100%); object-fit: cover; }
+.openui-renderer .openui-icon { display: inline-block; vertical-align: middle; }
+.openui-renderer .openui-icon-text { display: flex; align-items: flex-start; gap: .5rem; }
+.openui-renderer .openui-icon-text-vertical { flex-direction: column; }
+.openui-renderer .openui-icon-badge {
+  display: inline-flex;
+  padding: .2em;
+  border-radius: .3rem;
+  background: color-mix(in srgb, var(--openui-tone, var(--openui-muted)) 12%, var(--openui-bg));
+}
 .openui-renderer .openui-tag {
   display: inline-block;
   font-size: .9em;
   border-radius: 1rem;
   padding: .1em .65em;
 }
+.openui-renderer .openui-tag .openui-icon { margin-inline-end: .3em; }
 .openui-renderer .openui-tag, .openui-renderer .openui-callout {
   --openui-tone: var(--openui-muted);
   background: color-mix(in srgb, var(--openui-tone) 12%, var(--openui-bg));
@@ -108,7 +118,7 @@ STYLE = """
 .openui-renderer .openui-table-header { background: var(--openui-panel); }
 .openui-renderer .openui-field-error { color: var(--openui-danger); }
 .openui-renderer .openui-form-control { gap: .15rem; }
-.openui-renderer .openui-form-control .widget-label {
+.openui-renderer .openui-form-control :is(.widget-label, .openui-choice-label) {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -117,6 +127,30 @@ STYLE = """
   white-space: nowrap;
 }
 .openui-renderer .openui-button { min-height: 2em; padding: .25em .75em; white-space: normal; }
+.openui-renderer .openui-icon-control { position: relative; width: fit-content; overflow: visible; }
+.openui-renderer .openui-icon-control-button { padding-inline-start: 1.8rem; }
+.openui-renderer .openui-icon-control > .openui-control-icon {
+  position: absolute;
+  inset-inline-start: .6rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  margin: 0;
+  line-height: 0;
+}
+.openui-renderer .openui-icon-only > .openui-button {
+  font-size: 0;
+  min-width: 2rem;
+  min-height: 2rem;
+  padding: 0;
+}
+.openui-renderer .openui-icon-only > .openui-control-icon {
+  inset-inline: 0;
+  text-align: center;
+}
+.openui-renderer .openui-icon-only > .mod-primary + .openui-control-icon {
+  color: var(--jp-ui-inverse-font-color0, white);
+}
 .openui-renderer .openui-pending { color: var(--openui-muted); min-height: 1.4em; }
 </style>
 """

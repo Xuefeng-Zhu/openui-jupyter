@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 import ipywidgets as widgets
 from markdown_it import MarkdownIt
 
+from ._icons import icon_svg
 from .lang import Action, ActionStep, Binding, Element
 from .lang.model import Pending
 from .lang.values import string
@@ -38,6 +39,7 @@ _TONES = {
     "warning": "warning",
     "danger": "danger",
 }
+_ICON_SIZES = {"xs": 12, "s": 14, "sm": 14, "m": 18, "md": 18, "l": 24, "lg": 24, "xl": 32}
 
 
 def _text(value: Any) -> str:
@@ -71,9 +73,9 @@ def _image(src: Any, alt: Any, *, compact: bool = False) -> str:
     )
 
 
-def _tag(value: Any, tone: Any = None) -> str:
+def _tag(value: Any, tone: Any = None, icon: Any = None) -> str:
     color = _TONES.get(tone, "neutral")
-    return f'<span class="openui-tag openui-{color}">{_text(value)}</span>'
+    return f'<span class="openui-tag openui-{color}">{icon_svg(icon)}{_text(value)}</span>'
 
 
 def _heading(title: Any, subtitle: Any, *, compact: bool = False) -> str:
@@ -276,7 +278,7 @@ def _visual(node: Element) -> str:
             + "</div>"
         )
     if kind == "Tag":
-        return _tag(props.get("text"), props.get("variant", props.get("color")))
+        return _tag(props.get("text"), props.get("variant", props.get("color")), props.get("icon"))
     if kind == "TagBlock":
         return " ".join(_tag(label) for label in props.get("tags", ()))
     if kind == "CodeBlock":
@@ -286,13 +288,28 @@ def _visual(node: Element) -> str:
     if kind == "Separator":
         css = " openui-vertical" if props.get("orientation") == "vertical" else ""
         return f'<hr class="openui-separator{css}">'
-    if kind in {"Text", "BoldText", "Label", "Icon", "IconText", "ImageText", "ImageTextLarge"}:
+    if kind == "Icon":
+        return icon_svg(node, decorative=False)
+    if kind in {"ChipItem", "OptionCard"}:
+        return icon_svg(props.get("icon", props.get("topContent"))) + _text(
+            props.get("label", props.get("title"))
+        )
+    if kind in {"Text", "BoldText", "Label", "IconText", "ImageText", "ImageTextLarge"}:
         label = props.get("text", props.get("value", props.get("title", props.get("name"))))
         text = _text(label)
         if kind == "BoldText" or props.get("bold") or props.get("variant") == "heading":
             text = f"<strong>{text}</strong>"
         if secondary := props.get("subtext", props.get("subtitle")):
             text += f'<div class="openui-muted">{_text(secondary)}</div>'
+        if kind == "IconText":
+            tone = _TONES.get(props.get("iconVariant"), "neutral")
+            size = _ICON_SIZES.get(props.get("iconSize"), 18)
+            layout = " openui-icon-text-vertical" if props.get("layout") == "vertical" else ""
+            return (
+                f'<div class="openui-icon-text{layout}">'
+                f'<span class="openui-icon-badge openui-{tone}" style="font-size:{size}px">'
+                f"{icon_svg(props.get('icon'))}</span><div>{text}</div></div>"
+            )
         return _image(props.get("src"), props.get("alt"), compact=kind == "ImageText") + text
     if kind in {"Metric", "MetricIndicatorInline", "MetricIndicatorWithStrikethrough"}:
         label = (
@@ -336,7 +353,15 @@ def render_component(
         return _cards(view, path, node, form)
     if kind in {"IconButton", "FollowUpItem"}:
         label = props.get("name", props.get("text"))
-        return view._button(path, {**props, "label": label}, form)
+        button_props = {**props, "label": label}
+        if kind == "IconButton" and (svg := icon_svg(props.get("icon"))):
+            button = view._button((*path, "button"), button_props, form)
+            button._openui_component_id = node.component_id
+            button.tooltip = string(label)
+            wrapper = view._with_icon(path, button, svg)
+            wrapper.add_class("openui-icon-only")
+            return wrapper
+        return view._button(path, button_props, form)
     if kind == "FormControl":
         label = view._html((*path, "label"), _heading(props.get("label"), None, compact=True))
         controls = view._children((*path, "input"), props.get("input"), form)

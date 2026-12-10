@@ -187,14 +187,14 @@ follow-up components from the upstream chat library.
 | `CheckBoxGroup`, `CheckBoxItem` | `VBox` of native checkboxes |
 | `SwitchGroup`, `SwitchItem` | `VBox` of native checkboxes |
 | `RadioGroup`, `RadioItem` | `RadioButtons` and its options |
-| `Chips`, `ChipItem`, `OptionCards`, `OptionCard` | `ToggleButtons` or `SelectMultiple` and their options |
-| `Button`, `IconButton`, `Buttons` | Labeled `Button` widgets and a flexbox button group |
+| `Chips`, `ChipItem`, `OptionCards`, `OptionCard` | `ToggleButtons` or `SelectMultiple`, with individually labeled `ToggleButton` controls and inline Lucide SVGs for icon-bearing groups |
+| `Button`, `IconButton`, `Buttons` | Native `Button` widgets, inline Lucide SVGs for icon buttons, and a flexbox button group |
 | `Tabs`, `TabItem` | Native `Tab` and its pages |
 | `Accordion`, `AccordionItem` | Native `Accordion` and its panels |
 | `Carousel` | A native `Tab` with one page per slide |
 | `Steps`, `StepsItem`, `ListBlock`, `ListItem` | `VBox` of rows with text, optional thumbnails and list actions |
-| `Tag`, `TagBlock` | Styled tag text in `HTML` widgets |
-| `Icon`, `IconText` | Text or label fallback in an `HTML` widget |
+| `Tag`, `TagBlock` | Styled tags in `HTML` widgets, with an optional inline Lucide SVG for `Tag` |
+| `Icon`, `IconText` | Inline Lucide SVGs in `HTML` widgets, with titles and subtitles for `IconText` and category or generic fallbacks for unknown names |
 | `EntityList` | Description list in an `HTML` widget |
 | `Text`, `BoldText` | Styled text in `HTML` widgets |
 | `MetricIndicatorInline`, `MetricIndicatorWithStrikethrough` | Metric value, comparison and trend markup in `HTML` widgets |
@@ -218,3 +218,8 @@ OpenUI Jupyter is MIT-licensed. The OpenUI Lang 1.0 fixtures and component
 signatures come from Thesys's OpenUI project. [MIT license](LICENSE),
 [upstream OpenUI](https://github.com/thesysdev/openui),
 [fixture license](tests/fixtures/LICENSE).
+
+The bundled Lucide 0.562.0 SVGs and aliases come from `lucide-static` and
+`lucide-react`. Lucide Contributors license the icons under ISC, with portions
+from Feather by Cole Bemis under MIT. [Lucide](https://lucide.dev/),
+[license notices](src/openui_jupyter/data/lucide-LICENSE).

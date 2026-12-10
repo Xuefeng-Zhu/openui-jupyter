@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import ipywidgets as widgets
 
+from ._icons import icon_svg
 from .lang import Element, Field
 from .lang.model import Pending
 from .lang.values import string
@@ -87,6 +88,58 @@ def _selection(
     return control, lambda: control.value
 
 
+def _icon_selection(
+    view: Renderer, path: _Path, props: Mapping[str, Any], value: Any, label: str
+) -> tuple[widgets.VBox, list[tuple[widgets.ToggleButton, bool]], Callable[[], Any]] | None:
+    options = [
+        (item.props, icon_svg(item.props.get("icon", item.props.get("topContent"))))
+        for item in props.get("items", ())
+        if isinstance(item, Element) and "value" in item.props
+    ]
+    if not any(svg for _, svg in options):
+        return None
+
+    multiple = props.get("type") == "multiple"
+    selected = value if multiple and isinstance(value, list) else [value]
+    controls = []
+    enabled = []
+    children = []
+    for index, (option, svg) in enumerate(options):
+        key = option["value"]
+        disabled = bool(option.get("disabled"))
+        option_path = (*path, "option", index)
+        button = view._widget((*option_path, "button"), widgets.ToggleButton)
+        button.description = string(option.get("label", option.get("title")))
+        button.tooltip = string(option.get("subtitle"))
+        button.layout.width = "fit-content"
+        button.value = not disabled and key in selected
+        controls.append((button, disabled))
+        if not disabled:
+            enabled.append((key, button))
+        if svg:
+            children.append(view._with_icon(option_path, button, svg))
+        else:
+            button.remove_class("openui-icon-control-button")
+            children.append(button)
+
+    def read() -> str | list[str] | None:
+        active = [key for key, button in enabled if button.value]
+        if multiple:
+            return list(dict.fromkeys(active))
+        # The native single-select control keeps its selection when clicked again.
+        previous = value if any(key == value for key, _ in enabled) else None
+        return next((key for key in active if key != previous), previous)
+
+    title = view._html((*path, "label"), escape(label))
+    title.add_class("openui-choice-label")
+    row = view._widget((*path, "choices"), widgets.Box)
+    row.layout.flex_flow = "row wrap"
+    view._set_children(row, tuple(children))
+    group = view._widget(path, widgets.VBox)
+    view._set_children(group, (title, row))
+    return group, controls, read
+
+
 def _slider(
     view: Renderer,
     path: _Path,
@@ -161,7 +214,7 @@ def render_input(
             checkbox.tooltip = string(item.props.get("description"))
             checkbox.indent = False
             checkbox.value = bool(defaults.get(name, item.props.get("defaultChecked")))
-            widgets_to_bind.append(checkbox)
+            widgets_to_bind.append((checkbox, False))
             children.append(checkbox)
             items[name] = checkbox
 
@@ -180,12 +233,17 @@ def render_input(
         start.value, end.value = _date(dates.get("from")), _date(dates.get("to"))
         start.description, end.description = "From", "To"
         view._set_children(pair, (start, end))
-        widgets_to_bind.extend((start, end))
+        widgets_to_bind.extend(((start, False), (end, False)))
 
         def read() -> dict[str, str] | None:
             return _range(start, end)
 
         widget = pair
+    elif (
+        kind in {"Chips", "OptionCards"}
+        and (choice := _icon_selection(view, path, props, value, label)) is not None
+    ):
+        widget, widgets_to_bind, read = choice
     else:
         if kind in {"Input", "TextArea"}:
             cls = widgets.Text
@@ -216,11 +274,11 @@ def render_input(
         else:
             control, read = _selection(view, path, kind, props, value)
         control.description = label
-        widgets_to_bind.append(control)
+        widgets_to_bind.append((control, False))
         widget = control
 
-    for control in widgets_to_bind:
-        control.disabled = not view.runtime.program.final
+    for control, disabled in widgets_to_bind:
+        control.disabled = disabled or not view.runtime.program.final
         view._bind(control, field, form, read)
         control._openui_component_id = node.component_id
 
