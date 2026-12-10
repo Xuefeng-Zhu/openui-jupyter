@@ -157,17 +157,17 @@ def test_streaming_omits_unresolved_array_children_and_keeps_existing_models():
         stack = view.children[-1]
         ready, table = stack.children
         assert isinstance(ready, widgets.Button)
-        header, cell = table.children
-        assert "Second" in header.value
+        assert isinstance(table, widgets.HTML)
+        assert "Second" in table.value
         assert all(pending not in item.value for item in descendants(view, widgets.HTML))
 
         view.push('later = Button("First")\ncolumn = Col("First", [1])\n')
         view.end()
-        first, retained, _ = stack.children
+        first, retained, retained_table = stack.children
         assert first.description == "First"
         assert retained is ready
-        assert table.children[1] is header
-        assert table.children[3] is cell
+        assert retained_table is table
+        assert table.value.index("First") < table.value.index("Second")
     finally:
         view.close()
 
@@ -340,10 +340,10 @@ def test_render_failure_keeps_the_previous_content_and_reports_recovery(monkeypa
         content = view.children[-1].children[0]
         render_element = view._element
 
-        def fail(node, path, form):
+        def fail(node, path, form, **kwargs):
             if node.props.get("text") == "Broken":
                 raise ValueError("Could not draw")
-            return render_element(node, path, form)
+            return render_element(node, path, form, **kwargs)
 
         with monkeypatch.context() as patch:
             patch.setattr(view, "_element", fail)
@@ -514,5 +514,75 @@ def test_renderer_exposes_rejected_statements_from_response_and_patch():
         ]
         view.set_response('root = TextContent("Fresh")')
         assert view.diagnostics == ()
+    finally:
+        view.close()
+
+
+def test_form_labels_hints_errors_and_field_order():
+    view = Renderer()
+    try:
+        view.set_response(
+            'root = Form("profile", Buttons([Button("Save")]), [name, team])\n'
+            'name = FormControl("Display name", Input("user", "", "text", {required: true}), '
+            '"Use your full name")\n'
+            'team = FormControl("Support team", Select("team", [SelectItem("Ops", "ops")]), '
+            '"Choose one team")'
+        )
+        form = view.children[-1]
+        name_group, team_group, actions = form.children
+        name, = descendants(name_group, widgets.Text)
+        team, = descendants(team_group, widgets.Dropdown)
+        save, = descendants(actions, widgets.Button)
+        assert name.description == "Display name Use your full name"
+        assert name.tooltip == "Use your full name"
+        assert team.description == "Support team Choose one team"
+        assert team.tooltip == "Choose one team"
+        assert all(widget.tabbable is None for widget in (name, team, save))
+        assert not any(widget.disabled for widget in (name, team, save))
+
+        save.click()
+        error = view.runtime.field_errors["profile"]["user"]
+        assert error in name.description
+        assert name.tooltip.splitlines() == ["Use your full name", error]
+        alert, = (
+            item for item in descendants(name_group, widgets.HTML) if 'role="alert"' in item.value
+        )
+        assert error in alert.value
+        assert alert.layout.display != "none"
+        assert error not in team.description
+
+        name.value = "Ada Lovelace"
+        assert name.description == "Display name Use your full name"
+        assert name.tooltip == "Use your full name"
+        assert alert.layout.display == "none"
+    finally:
+        view.close()
+
+
+def test_read_only_table_has_column_headers_and_escapes_data():
+    view = Renderer()
+    try:
+        view.set_response('root = Table([Col("<Cost>", [1, 2]), Col("Name", ["<sample>"])])')
+        result = ElementTree.fromstring(view.children[-1].value)
+        headers = result.findall("./table/thead/tr/th")
+        assert [(item.text, item.attrib.get("scope")) for item in headers] == [
+            ("<Cost>", "col"), ("Name", "col"),
+        ]
+        rows = [[cell.text for cell in row] for row in result.findall("./table/tbody/tr")]
+        assert rows == [["1", "<sample>"], ["2", None]]
+    finally:
+        view.close()
+
+
+def test_table_with_widget_cells_preserves_clicks():
+    events = []
+    view = Renderer(on_action=events.append)
+    try:
+        view.set_response('root = Table([Col("Actions", [Button("Details")], "action")])')
+        table = view.children[-1]
+        assert isinstance(table, widgets.GridBox)
+        button, = descendants(table, widgets.Button)
+        button.click()
+        assert events[0]["humanFriendlyMessage"] == "Details"
     finally:
         view.close()

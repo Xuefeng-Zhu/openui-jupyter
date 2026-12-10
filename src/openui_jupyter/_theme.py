@@ -108,7 +108,8 @@ STYLE = """
 .openui-renderer .openui-step { color: var(--openui-accent); font-weight: 650; }
 .openui-renderer .openui-entity { display: flex; justify-content: space-between; gap: 1em; }
 .openui-renderer .openui-table { width: 100%; overflow: auto; }
-.openui-renderer .openui-table-header, .openui-renderer .openui-table-cell {
+.openui-renderer .openui-table table { width: 100%; border-collapse: collapse; }
+.openui-renderer .openui-table :is(th, td, .openui-table-header, .openui-table-cell) {
   box-sizing: border-box;
   margin: 0;
   padding: .35em .55em;
@@ -116,6 +117,7 @@ STYLE = """
   overflow-wrap: anywhere;
 }
 .openui-renderer .openui-table-header { background: var(--openui-panel); }
+.openui-renderer .openui-table th { background: var(--openui-panel); text-align: start; }
 .openui-renderer .openui-field-error { color: var(--openui-danger); }
 .openui-renderer .openui-form-control { gap: .15rem; }
 .openui-renderer .openui-form-control :is(.widget-label, .openui-choice-label) {

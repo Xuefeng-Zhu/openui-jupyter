@@ -13,6 +13,7 @@ import ipywidgets as widgets
 from markdown_it import MarkdownIt
 
 from ._icons import icon_svg
+from ._inputs import FieldLabel
 from .lang import Action, ActionStep, Binding, Element
 from .lang.values import string
 
@@ -360,8 +361,11 @@ def render_component(
             return wrapper
         return view._button(path, button_props, form)
     if kind == "FormControl":
-        label = view._html((*path, "label"), _heading(props.get("label"), None, compact=True))
-        controls = view._children((*path, "input"), props.get("input"), form)
+        field_label = FieldLabel(string(props.get("label")), string(props.get("hint")))
+        label = view._html((*path, "label"), _heading(field_label.text, None, compact=True))
+        controls = view._children(
+            (*path, "input"), props.get("input"), form, field_label=field_label
+        )
         hint = ()
         if props.get("hint"):
             hint = (

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import date
 from html import escape
 from typing import TYPE_CHECKING, Any
@@ -30,6 +31,12 @@ INPUTS = {
     "Chips",
     "OptionCards",
 }
+
+
+@dataclass(frozen=True)
+class FieldLabel:
+    text: str
+    hint: str
 
 
 def _date(value: Any) -> date | None:
@@ -184,6 +191,7 @@ def render_input(
     path: _Path,
     node: Element,
     form: str | None,
+    field_label: FieldLabel | None = None,
 ) -> widgets.Widget:
     props = node.props
     kind = node.type
@@ -194,7 +202,10 @@ def render_input(
         props.get("rules"),
     )
     value = view.runtime.read_field(field, form=form)
-    label = string(props.get("label")) or field.name
+    label = (field_label.text if field_label else "") or string(props.get("label")) or field.name
+    hint = field_label.hint if field_label else ""
+    error = view.runtime.field_errors.get(form, {}).get(field.name)
+    feedback = "\n".join(filter(None, (hint, error)))
     widgets_to_bind = []
     if kind in {"CheckBoxGroup", "SwitchGroup"}:
         defaults = value if isinstance(value, dict) else {}
@@ -228,6 +239,7 @@ def render_input(
         dates = value if isinstance(value, dict) else {}
         start.value, end.value = _date(dates.get("from")), _date(dates.get("to"))
         start.description, end.description = "From", "To"
+        start.tooltip = end.tooltip = ""
         view._set_children(pair, (start, end))
         widgets_to_bind.extend(((start, False), (end, False)))
 
@@ -269,19 +281,25 @@ def render_input(
                 field = Field(field.name, field.component_type, read(), field.rules)
         else:
             control, read = _selection(view, path, kind, props, value)
-        control.description = label
+        # ipywidgets links its native description with the input. When the
+        # visible label is supplied by FormControl, include the visible help
+        # and validation text in that native label for assistive technology.
+        control.description = " ".join(filter(None, (label, hint, error))) if field_label else label
         widgets_to_bind.append((control, False))
         widget = control
 
     for control, disabled in widgets_to_bind:
         control.disabled = disabled or not view.runtime.program.final
+        if control is widget:
+            control.tooltip = feedback
+        elif field_label is not None:
+            control.tooltip = "\n".join(filter(None, (field_label.text, control.tooltip, feedback)))
         view._bind(control, field, form, read)
         control._openui_component_id = node.component_id
 
     if not field.rules:
         return widget
     box = view._widget((*path, "validation"), widgets.VBox)
-    error = view.runtime.field_errors.get(form, {}).get(field.name)
     status = view._html(
         (*path, "validation-message"), f'<span role="alert">{escape(error or "")}</span>'
     )

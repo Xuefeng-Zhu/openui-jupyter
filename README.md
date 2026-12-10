@@ -234,6 +234,15 @@ value changes.
 data = Query("query_sales", {where: {region: $region}, columns: ["product"], limit: 10}, {rows: []})
 ```
 
+### Accessibility
+
+`FormControl` supplies the native label for single inputs such as text fields
+and dropdowns, with its hint and any current validation message included in the
+native description. Validation messages also appear as inline alerts. Fields
+and submit buttons follow their rendered order in the keyboard tab sequence.
+Read-only `Table` values use HTML tables with column headers. Tables with widget
+cells keep those cells interactive.
+
 ## Conformance
 
 The fixture suite targets OpenUI Lang 1.0. Level 1 covers syntax, evaluation,

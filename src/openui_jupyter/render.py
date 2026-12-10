@@ -10,13 +10,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from html import escape
+from itertools import zip_longest
 from typing import Any, Literal, TypeVar
 
 import ipywidgets as widgets
 
 from ._components import render_component
 from ._editable_table import render_editable_table
-from ._inputs import INPUTS, render_input
+from ._inputs import INPUTS, FieldLabel, render_input
 from ._plots import CHARTS, render_chart
 from ._theme import STYLE
 from .lang import (
@@ -43,6 +44,18 @@ _Path = tuple[str | int, ...]
 _Widget = TypeVar("_Widget", bound=widgets.Widget)
 _ErrorHandler = Callable[[tuple[OpenUIError, ...]], None]
 _GAPS = ("none", "xs", "s", "l", "xl", "2xl")
+
+
+def _contains_element(value: Any) -> bool:
+    if isinstance(value, (list, tuple)):
+        return any(map(_contains_element, value))
+    return isinstance(value, Element)
+
+
+def _cell_text(value: Any) -> str:
+    if isinstance(value, (list, tuple)):
+        return " ".join(map(_cell_text, value))
+    return escape(string(value))
 
 
 @dataclass
@@ -519,20 +532,24 @@ class Renderer(widgets.VBox):
 
         self._dismissals[path] = loop.call_later(3, dismiss)
 
-    def _children(self, path: _Path, values: Any, form: str | None) -> tuple[widgets.Widget, ...]:
+    def _children(
+        self, path: _Path, values: Any, form: str | None, *, field_label: FieldLabel | None = None,
+    ) -> tuple[widgets.Widget, ...]:
         result: list[widgets.Widget] = []
         for value, child_path in self._child_paths(
             path, values if isinstance(values, (list, tuple)) else [values]
         ):
             if isinstance(value, Element):
-                result.append(self._element(value, child_path, form))
+                result.append(self._element(value, child_path, form, field_label=field_label))
             elif isinstance(value, (list, tuple)):
-                result.extend(self._children(child_path, value, form))
+                result.extend(self._children(child_path, value, form, field_label=field_label))
             else:
                 result.append(self._html(child_path, escape(string(value))))
         return tuple(result)
 
-    def _element(self, node: Element, path: _Path, form: str | None) -> widgets.Widget:
+    def _element(
+        self, node: Element, path: _Path, form: str | None, *, field_label: FieldLabel | None = None,
+    ) -> widgets.Widget:
         props = node.props
         if factory := self._factories.get(node.type):
             context = ComponentContext(self, node, path, form)
@@ -579,7 +596,7 @@ class Renderer(widgets.VBox):
         elif node.type == "Button":
             widget = self._button(path, props, form)
         elif node.type in INPUTS:
-            widget = render_input(self, path, node, form)
+            widget = render_input(self, path, node, form, field_label)
         elif node.type == "EditableTable":
             widget = render_editable_table(self, path, props)
         elif node.type == "Table":
@@ -644,23 +661,39 @@ class Renderer(widgets.VBox):
         self._controls[widget] = _Control(field, form, read)
 
     def _table(self, path: _Path, columns: list[Any], form: str | None) -> widgets.Widget:
-        table = self._widget(path, widgets.GridBox)
-        table.add_class("openui-table")
         column_props = [
             (col.props, key)
             for col, key in self._child_paths((*path, "column"), columns)
             if isinstance(col, Element)
         ]
+        data = [
+            (col["data"] if isinstance(col.get("data"), list) else [], key)
+            for col, key in column_props
+        ]
+        if not (
+            any(col.get("type") == "action" for col, _ in column_props)
+            or any(_contains_element(column) for column, _ in data)
+        ):
+            headings = "".join(
+                f'<th scope="col">{escape(string(col.get("label")))}</th>'
+                for col, _ in column_props
+            )
+            rows = "".join(
+                "<tr>" + "".join(f"<td>{_cell_text(value)}</td>" for value in row) + "</tr>"
+                for row in zip_longest(*(column for column, _ in data))
+            )
+            return self._html(
+                path, f'<div class="openui-table"><table><thead><tr>{headings}</tr></thead>'
+                f"<tbody>{rows}</tbody></table></div>",
+            )
+        table = self._widget(path, widgets.GridBox)
+        table.add_class("openui-table")
         headers = [
             self._html((*key, "head"), f"<strong>{escape(string(col.get('label')))}</strong>")
             for col, key in column_props
         ]
         for header in headers:
             header.add_class("openui-table-header")
-        data = [
-            (col["data"] if isinstance(col.get("data"), list) else [], key)
-            for col, key in column_props
-        ]
         cells = []
         for row in range(max((len(column) for column, _ in data), default=0)):
             for column, key in data:
