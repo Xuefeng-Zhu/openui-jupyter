@@ -364,6 +364,7 @@ def test_render_failure_keeps_the_previous_content_and_reports_recovery(monkeypa
 
 def test_chat_action_streams_new_answer_with_form_context_and_history():
     requests = []
+    host_events = []
     answers = iter(
         [
             """]]>openui:content
@@ -393,7 +394,11 @@ field = FormControl("Name", Input("name"))
         )
 
     async def run():
-        chat = Chat(llm=LLM(model="fake", transport=httpx.MockTransport(handler)), tools=[status])
+        chat = Chat(
+            llm=LLM(model="fake", transport=httpx.MockTransport(handler)),
+            tools=[status],
+            on_action=host_events.append,
+        )
         try:
             first = await chat.ask("Show the order")
             next(descendants(first, widgets.Text)).value = "Morgan"
@@ -411,6 +416,84 @@ field = FormControl("Name", Input("name"))
             _, payload = requests[1][3]["content"].split("context and form values = ")
             assert json.loads(payload)[1]["order"]["name"]["value"] == "Morgan"
             assert json.loads(payload)[2] == {"id": 42}
+            assert host_events == []
+        finally:
+            chat.close()
+
+    asyncio.run(run())
+
+
+def test_chat_dispatches_open_url_and_custom_actions_to_async_host(library):
+    class Replay(LLM):
+        async def stream(self, messages, *, system_prompt=None):
+            yield """root = Stack([Form("share", [note, open, copy])])
+note = Input("note", "Note")
+open = Button("Open", @OpenUrl("https://example.test"))
+copy = Button("Copy", @CopyToClipboard("hello"))"""
+
+    async def run():
+        events = []
+
+        async def handle(event):
+            await asyncio.sleep(0)
+            events.append(event)
+
+        chat = Chat(llm=Replay(), library=library, on_action=handle)
+        try:
+            answer = await chat.ask("Show host actions")
+            next(descendants(answer, widgets.Text)).value = "Draft"
+            open_button, copy_button = descendants(answer, widgets.Button)
+            for button in (open_button, copy_button):
+                button.click()
+                await answer.wait_idle()
+            assert [(event["type"], event["params"]) for event in events] == [
+                ("open_url", {"url": "https://example.test"}),
+                ("CopyToClipboard", {"text": "hello"}),
+            ]
+            assert all(event["formState"]["share"]["note"]["value"] == "Draft" for event in events)
+            assert not any("<a " in item.value for item in descendants(chat, widgets.HTML))
+            assert chat.answers == (answer,)
+        finally:
+            chat.close()
+
+    asyncio.run(run())
+
+
+def test_chat_default_open_url_displays_only_http_links():
+    allowed = ["http://example.test", "https://example.test/?q=<report>&page=2"]
+    rejected = [
+        "javascript:alert(1)",
+        "data:text/html,<b>Example</b>",
+        "file:///tmp/report",
+        "//example.test",
+        "https://[",
+    ]
+
+    class Replay(LLM):
+        async def stream(self, messages, *, system_prompt=None):
+            buttons = ", ".join(
+                f'Button("Open", @OpenUrl({json.dumps(url)}))' for url in rejected + allowed
+            )
+            yield f"root = Buttons([{buttons}])"
+
+    async def run():
+        chat = Chat(llm=Replay())
+        try:
+            answer = await chat.ask("Show links")
+            buttons = list(descendants(answer, widgets.Button))
+            assert len(buttons) == len(rejected) + len(allowed)
+            for button in buttons[: len(rejected)]:
+                button.click()
+                await answer.wait_idle()
+                assert not any("<a " in item.value for item in descendants(chat, widgets.HTML))
+            for button, url in zip(buttons[len(rejected) :], allowed, strict=True):
+                button.click()
+                await answer.wait_idle()
+                [link] = (item for item in descendants(chat, widgets.HTML) if "<a " in item.value)
+                assert link.layout.display != "none"
+                assert f'href="{escape(url)}"' in link.value
+                assert 'target="_blank" rel="noopener noreferrer"' in link.value
+            assert chat.answers == (answer,)
         finally:
             chat.close()
 

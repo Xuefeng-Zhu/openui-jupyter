@@ -128,6 +128,13 @@ Chat sends the action's message, form values, and any action context to the mode
 Use `chat.answers` to access the rendered views and `chat.messages` to read the
 conversation history.
 
+For `@OpenUrl`, Chat shows a clickable HTTP(S) link beneath the answer. Pass
+`Chat(on_action=callback)` to handle `open_url` and custom events in Python
+instead. The callback can be synchronous or asynchronous and receives the same
+event dictionary as `Renderer.on_action`, including `params` and `formState`.
+Use `Chat(library=spec, on_action=callback)` when the program uses actions declared
+in a custom `LibrarySpec`. Buttons with `@ToAssistant` still continue the chat.
+
 ## Python tools and form state
 
 Pass a callable, a list of callables, or a name-to-callable mapping as `tools=`
