@@ -140,6 +140,13 @@ class Runtime:
     def state(self) -> dict[str, Any]:
         return deepcopy(self._state)
 
+    @property
+    def source(self) -> str:
+        """Return the current program source, reconstructing it for parsed input."""
+        if self._source is not None:
+            return self._source
+        return "\n".join(statement.source for statement in self.program.statements.values())
+
     def read(self, value: Any) -> Any:
         """Read a component prop, dereferencing a two-way binding when needed."""
         if isinstance(value, Binding):
@@ -182,10 +189,7 @@ class Runtime:
 
     def apply_patch(self, patch: str) -> Frame:
         """Merge a complete model patch into the program, preserving user-entered state."""
-        source = self._source
-        if source is None:
-            source = "\n".join(statement.source for statement in self.program.statements.values())
-        return self.load(merge(source, patch, self.library))
+        return self.load(merge(self.source, patch, self.library))
 
     def start(self) -> Frame:
         """Enable tool execution on the running asyncio loop."""

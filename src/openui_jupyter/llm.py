@@ -150,3 +150,28 @@ class LLM:
             raise
         view.end()
         return "".join(parts)
+
+    async def edit(self, view: Renderer, instruction: str) -> str:
+        """Request a patch for the current program and apply it once the stream finishes."""
+        program, source = view.runtime.program, view.source
+        if not program.final or not source.strip():
+            raise ValueError("Render a complete OpenUI program before editing it.")
+        messages = (
+            f"Current OpenUI program:\n\n```openui\n{source}\n```\n\n"
+            f"Requested edit:\n{instruction}"
+        )
+        system = prompt(tools=view.tool_descriptions, edit_mode=True)
+        parts: list[str] = []
+        try:
+            async with aclosing(self.stream(messages, system_prompt=system)) as deltas:
+                async for delta in deltas:
+                    parts.append(delta)
+        except (Exception, asyncio.CancelledError) as exc:
+            if view.runtime.program is program:
+                view.fail_stream(exc)
+            raise
+        if view.runtime.program is not program or view.comm is None:
+            raise CompletionError("The OpenUI view changed while the edit was running.")
+        patch = "".join(parts)
+        view.apply_patch(patch)
+        return patch

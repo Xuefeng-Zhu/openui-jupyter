@@ -60,7 +60,7 @@ class _Click:
 
 
 class Renderer(widgets.VBox):
-    """Display OpenUI in a notebook and feed it with push(), end() or set_response().
+    """Display OpenUI in a notebook and update it with responses or patches.
 
     The renderer owns one runtime. Its state survives subsequent responses and
     can also be read or changed through the public runtime attribute.
@@ -134,6 +134,11 @@ class Renderer(widgets.VBox):
         """Describe the tools exposed to OpenUI and the model."""
         return self._tools.describe()
 
+    @property
+    def source(self) -> str:
+        """Return the current OpenUI program, without the model's response framing."""
+        return self.runtime.source
+
     def on_action(self, callback: Callable[[dict[str, Any]], Any], *, remove: bool = False) -> None:
         """Register or remove a sync or async OpenUI action callback."""
         if callback in self._action_handlers:
@@ -169,7 +174,7 @@ class Renderer(widgets.VBox):
 
     def end(self) -> None:
         """Finalize the current response and enable actions and queries."""
-        if self._stream_status == "failed":
+        if self._stream_status in {"complete", "failed"}:
             return
         self._stream_status = "complete"
         self._load(self._parser.end())
@@ -180,6 +185,14 @@ class Renderer(widgets.VBox):
         self._stream_status = "complete"
         self._parser = StreamingParser(self.runtime.library)
         self._load(self._parser.push(text, final=True))
+
+    def apply_patch(self, patch_source: str) -> None:
+        """Merge a complete patch in place, retaining state and unchanged query results."""
+        self._stream_error = None
+        self._stream_status = "complete"
+        self._parser = StreamingParser(self.runtime.library)
+        self.runtime.apply_patch(patch_source)
+        self._start_queries()
 
     def fail_stream(self, error: BaseException) -> None:
         """Show an interrupted response as failed and leave its partial UI visible."""

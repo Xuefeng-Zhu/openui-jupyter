@@ -159,3 +159,83 @@ def test_chat_and_magic_mark_failed_view_for_interrupted_custom_llm(monkeypatch)
         assert "Connection lost" in alert.value
     finally:
         view.close()
+
+
+def test_edit_uses_current_source_and_applies_complete_patch_in_place():
+    calls = []
+
+    def load_report():
+        calls.append("loaded")
+        return "Live report"
+
+    async def run():
+        view = Renderer(tools=load_report)
+        try:
+            view.set_response(
+                """root = Stack([form, heading, TextContent(report)])
+form = Form("notes", Buttons([]), [FormControl("Note", Input("note"))])
+heading = TextContent("Original")
+report = Query("load_report", {}, "Default report")"""
+            )
+            await view.wait_idle()
+            form, heading, report = view.children[-1].children
+            field = form.children[0].children[1]
+            assert isinstance(field, widgets.Text)
+            field.value = "Draft note"
+            source = view.source
+
+            class FakeLLM(LLM):
+                async def stream(self, messages, *, system_prompt=None):
+                    assert source in messages
+                    assert "Retitle the report" in messages
+                    assert "## Edit Mode" in system_prompt
+                    assert "load_report" in system_prompt
+                    yield '```openui\nheading = TextContent("Updated'
+                    assert view.source == source
+                    assert "Original" in heading.value
+                    assert not field.disabled
+                    field.value = "Edited during the request"
+                    yield ' report")\n```'
+
+            patch = await FakeLLM().edit(view, "Retitle the report")
+            assert "Updated report" in patch
+            assert view.children[-1].children == (form, heading, report)
+            assert "Updated report" in heading.value
+            assert "Updated report" in view.source
+            assert "Live report" in report.value
+            assert view.state["forms"]["notes"]["note"] == "Edited during the request"
+
+            view.apply_patch('heading = TextContent("Final report")')
+            view.end()
+            await view.wait_idle()
+            assert "Final report" in heading.value
+            assert calls == ["loaded"]
+        finally:
+            await view.aclose()
+
+    asyncio.run(run())
+
+
+def test_failed_edit_leaves_existing_program_active():
+    class FakeLLM(LLM):
+        async def stream(self, messages, *, system_prompt=None):
+            yield 'root = TextContent("Unfinished'
+            raise CompletionError("Connection lost")
+
+    async def run():
+        view = Renderer()
+        try:
+            view.set_response('root = Button("Original")')
+            source = view.source
+            button = view.children[-1]
+            with pytest.raises(CompletionError, match="Connection lost"):
+                await FakeLLM().edit(view, "Change the layout")
+            assert view.stream_status == "failed"
+            assert view.source == source
+            assert view.runtime.program.final
+            assert view.children[-1] is button
+            assert not button.disabled
+        finally:
+            await view.aclose()
+
+    asyncio.run(run())
