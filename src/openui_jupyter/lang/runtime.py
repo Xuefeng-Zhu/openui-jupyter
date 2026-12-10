@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from dataclasses import field as dataclass_field
 from typing import Any
 
 from .evaluation import Context, Evaluator, Function
 from .model import Action, Binding, Deferred, Discard, Element, OpenUIError, Program
-from .parser import parse
+from .parser import merge, parse
 from .schema import LibrarySpec
 from .syntax import Call, Kind, Literal, Ref
+from .tools import CallableTools, Tool, ToolManager, ToolProvider
+from .validation import validate_field
 from .values import MISSING
 
 
@@ -54,7 +59,7 @@ class Frame:
     root: Element | None
     state: Mapping[str, Any]
     errors: tuple[OpenUIError, ...]
-    _evaluate_deferred: Callable[[Deferred], Any] = field(repr=False, compare=False)
+    _evaluate_deferred: Callable[[Deferred], Any] = dataclass_field(repr=False, compare=False)
 
     def summary(self) -> dict[str, Any]:
         """Return the JSON-compatible program summary used by OpenUI conformance."""
@@ -68,6 +73,16 @@ class Frame:
         }
 
 
+@dataclass(frozen=True)
+class Field:
+    """A native input participating in a form or page scope."""
+
+    name: str
+    component_type: str
+    value: Any = None
+    rules: Mapping[str, Any] | None = None
+
+
 class Runtime:
     """Evaluate programs with persistent state, independently of ipywidgets."""
 
@@ -77,6 +92,9 @@ class Runtime:
         *,
         functions: Mapping[str, Function] | None = None,
         state: Mapping[str, Any] | None = None,
+        tools: Mapping[str, Tool] | ToolProvider | None = None,
+        on_event: Callable[[dict[str, Any]], Any] | None = None,
+        form_state: Mapping[str | None, Mapping[str, Any]] | None = None,
         on_errors: Callable[[tuple[OpenUIError, ...]], None] | None = None,
     ):
         self.library = library
@@ -87,9 +105,13 @@ class Runtime:
         self._state = deepcopy(dict(state or {}))
         self._written = set(self._state)
         self._defaults: dict[str, Any] = {}
-        self._query_values: dict[str, Any] = {}
-        self._mutations: dict[str, dict[str, Any]] = {}
-        self._tool_errors: dict[str, OpenUIError] = {}
+        provider = CallableTools(tools) if tools is None or isinstance(tools, Mapping) else tools
+        self._tools = ToolManager(provider, self._evaluator, self._render)
+        self._on_event = on_event
+        self._event_tasks: set[asyncio.Future[Any]] = set()
+        self._event_errors: tuple[OpenUIError, ...] = ()
+        self._forms = deepcopy(dict(form_state or {}))
+        self.field_errors: dict[str | None, dict[str, str]] = {}
         self._listeners: list[Callable[[Frame], None]] = []
         self._on_errors = on_errors
         self._last_errors: tuple[OpenUIError, ...] = ()
@@ -124,6 +146,8 @@ class Runtime:
         if self.program.final and not program.final:
             self._publish_errors(())
         self.program = program
+        self._tools.load(program)
+        self._event_errors = ()
         defaults: dict[str, Any] = {}
         evaluator = Evaluator(
             self.library,
@@ -143,7 +167,35 @@ class Runtime:
         for name, value in defaults.items():
             if name not in self._written:
                 self._state[name] = deepcopy(value)
+        return self._update()
+
+    def apply_patch(self, patch: str) -> Frame:
+        """Merge a complete model patch into the program, preserving user-entered state."""
+        source = self._source
+        if source is None:
+            source = "\n".join(statement.source for statement in self.program.statements.values())
+        return self.load(merge(source, patch))
+
+    def start(self) -> Frame:
+        """Enable tool execution on the running asyncio loop."""
+        self._tools.start()
         return self._render()
+
+    async def wait_idle(self) -> None:
+        """Wait for active query work. Periodic refresh timers remain scheduled."""
+        await self._tools.wait_idle()
+
+    async def aclose(self) -> None:
+        """Stop tool tasks and timers and cancel pending asynchronous event handlers."""
+        await self._tools.close()
+        for task in tuple(self._event_tasks):
+            task.cancel()
+        if self._event_tasks:
+            await asyncio.gather(*tuple(self._event_tasks), return_exceptions=True)
+
+    def query_status(self, name: str) -> dict[str, Any]:
+        """Return host-only loading, refetching, and error metadata for a query."""
+        return self._tools.query_status(name)
 
     def set_state(self, name: str, value: Any) -> Frame:
         """Write a state key and immediately update the evaluated tree."""
@@ -155,16 +207,19 @@ class Runtime:
         """Restore the declarations' defaults for the given keys."""
         self._written.difference_update(names)
         self._state.update((name, deepcopy(self._defaults.get(name))) for name in names)
-        return self._render()
+        return self._update()
 
     def _write(self, values: Mapping[str, Any]) -> Frame:
         self._written.update(values)
         self._state.update(deepcopy(dict(values)))
+        return self._update()
+
+    def _update(self) -> Frame:
+        self._tools.refresh()
         return self._render()
 
     def _evaluator(self) -> Evaluator:
-        query_values = deepcopy(self._query_values)
-        mutations = deepcopy(self._mutations)
+        query_values, mutations = self._tools.snapshot()
         program = self.program
         resolving: set[str] = set()
 
@@ -232,10 +287,140 @@ class Runtime:
                         )
                     )
         errors.extend(evaluator.errors)
-        errors.extend(self._tool_errors.values())
+        errors.extend(self._tools.errors())
+        errors.extend(self._event_errors)
         snapshot = tuple(dict.fromkeys(errors))
         self.frame = Frame(program, root, evaluator.state, snapshot, evaluator.deferred)
         self._publish_errors(snapshot if program.final else ())
         for listener in tuple(self._listeners):
             listener(self.frame)
         return self.frame
+
+    def write_field(self, field: Field, value: Any, *, form: str | None = None) -> Frame:
+        """Store a native field edit and update its binding, if it has one."""
+        self.validate_form([field], form=form, partial=True, override={field.name: value})
+        if isinstance(field.value, Binding):
+            return self.set_state(field.value.name, value)
+        fields = self._forms.setdefault(form, {})
+        fields[field.name] = {"value": deepcopy(value), "componentType": field.component_type}
+        return self._render()
+
+    def validate_form(
+        self,
+        fields: Sequence[Field],
+        *,
+        form: str | None = None,
+        partial: bool = False,
+        override: Mapping[str, Any] | None = None,
+    ) -> bool:
+        """Check current field values, retaining messages for native controls."""
+        stored = self._forms.get(form, {})
+        errors = self.field_errors.setdefault(form, {})
+        if not partial:
+            errors.clear()
+        for field in fields:
+            if override is not None and field.name in override:
+                value = override[field.name]
+            elif isinstance(field.value, Binding):
+                value = self.read(field.value)
+            else:
+                value = stored.get(field.name, {}).get("value", field.value)
+            error = validate_field(value, field.rules)
+            if error:
+                errors[field.name] = error
+            else:
+                errors.pop(field.name, None)
+        return not errors
+
+    async def dispatch(
+        self, action: Any, *, form: str | None = None, fields: Sequence[Field] = ()
+    ) -> bool:
+        """Execute one action plan using the current state and nearest form."""
+        if not self.program.final or not isinstance(action, (Action, dict)):
+            return False
+        if fields and not self.validate_form(fields, form=form):
+            return False
+        if self._event_errors:
+            self._event_errors = ()
+            self._render()
+        if isinstance(action, dict):
+            return self._legacy_event(action, form, fields)
+        for step in action.steps:
+            args = step.args
+            if step.name == "Set":
+                evaluator = self._evaluator()
+                value = evaluator.deferred(args[1]) if isinstance(args[1], Deferred) else args[1]
+                self._event_errors = tuple(evaluator.errors)
+                self.set_state(args[0], None if value is MISSING else value)
+            elif step.name == "Reset":
+                self.reset_state(*args)
+            elif step.name == "Run":
+                if not await self._tools.run(args[0]):
+                    return False
+            elif step.name == "ToAssistant":
+                params = {"context": args[1]} if len(args) > 1 else {}
+                self._emit("continue_conversation", args[0], params, form, fields)
+            elif step.name == "OpenUrl":
+                self._emit("open_url", "", {"url": args[0]}, form, fields)
+            else:
+                self._emit(step.name, "", dict(step.params), form, fields)
+        return True
+
+    def _legacy_event(
+        self, action: dict[str, Any], form: str | None, fields: Sequence[Field]
+    ) -> bool:
+        kind = action.get("type")
+        if not isinstance(kind, str):
+            return False
+        raw_params = action.get("params")
+        params = dict(raw_params) if isinstance(raw_params, Mapping) else {}
+        if kind == "open_url" and "url" in action:
+            params["url"] = action["url"]
+        if kind == "continue_conversation" and "context" in action:
+            params["context"] = action["context"]
+        self._emit(kind, action.get("humanFriendlyMessage", ""), params, form, fields)
+        return True
+
+    def _emit(
+        self,
+        kind: str,
+        message: str,
+        params: dict[str, Any],
+        form: str | None,
+        controls: Sequence[Field],
+    ) -> None:
+        if self._on_event is None:
+            return
+        fields = deepcopy(self._forms.get(form, {}))
+        for control in controls:
+            if isinstance(control.value, Binding):
+                if form is not None:
+                    fields[control.name] = {
+                        "value": self.read(control.value),
+                        "componentType": control.component_type,
+                    }
+            elif control.value is not None:
+                fields.setdefault(
+                    control.name,
+                    {
+                        "value": deepcopy(control.value),
+                        "componentType": control.component_type,
+                    },
+                )
+        event = {"type": kind, "humanFriendlyMessage": message, "params": deepcopy(params)}
+        if form is None:
+            event["formState"] = {**self.state, **fields}
+        else:
+            event["formName"] = form
+            event["formState"] = {form: fields}
+        result = self._on_event(event)
+        if inspect.isawaitable(result):
+            task = asyncio.ensure_future(result)
+            self._event_tasks.add(task)
+            task.add_done_callback(self._finish_event)
+
+    def _finish_event(self, task: asyncio.Future[Any]) -> None:
+        self._event_tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self._event_errors += (OpenUIError("runtime", "runtime-error", str(error)),)
+            self._render()
