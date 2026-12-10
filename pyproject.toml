@@ -5,11 +5,22 @@ build-backend = "hatchling.build"
 [project]
 name = "openui-jupyter"
 version = "0.1.0"
-description = "OpenUI Lang for Jupyter"
+description = "Stream OpenUI Lang into native Jupyter widgets wired to Python"
+readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["httpx>=0.27", "pyuca>=1.2"]
 license = "MIT"
 license-files = ["LICENSE", "tests/fixtures/LICENSE"]
+keywords = ["openui", "jupyter", "ipywidgets", "generative-ui", "streaming"]
+classifiers = [
+    "Framework :: Jupyter",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Scientific/Engineering :: Visualization",
+]
+
+[project.urls]
+"OpenUI language specification" = "https://github.com/thesysdev/openui/blob/1e48099628c80956c88a495553ab64945b6db6cb/spec/language.md"
 
 [project.optional-dependencies]
 render = ["ipython>=8", "ipywidgets>=8", "markdown-it-py>=3", "matplotlib>=3.7"]
@@ -22,6 +33,9 @@ dev = ["openui-jupyter[render,dataframes]", "pytest>=8", "ruff>=0.11"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/openui_jupyter"]
 exclude = ["/tests"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/examples", "/LICENSE", "/README.md", "/pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
