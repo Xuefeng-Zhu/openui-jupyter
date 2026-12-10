@@ -3,6 +3,7 @@
 [![CI](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml)
 [![PyPI version](https://img.shields.io/pypi/v/openui-jupyter)](https://pypi.org/project/openui-jupyter/)
 [![Python 3.10, 3.11 and 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](#install)
+[![Open demo in Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/Xuefeng-Zhu/openui-jupyter/main?labpath=examples%2Fdemo.ipynb)
 
 **AI answers in your notebook as real widgets wired to your Python.** Stream OpenUI Lang
 into native Jupyter controls, query a pandas DataFrame from a dropdown, or submit a form
@@ -28,6 +29,7 @@ also supports headless parsing and evaluation.
 Open [quickstart.ipynb](examples/quickstart.ipynb) for a five-cell introduction.
 [demo.ipynb](examples/demo.ipynb) includes an offline dashboard replay, a form, a
 DataFrame query, and tabs and accordion panels. Both notebooks run without an API key.
+The Binder badge opens the demo in JupyterLab, where you can run all cells to replay it.
 
 ```python
 from IPython.display import display
