@@ -14,7 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from playwright.async_api import Locator, Page, async_playwright, expect
@@ -22,14 +22,41 @@ from playwright.async_api import Locator, Page, async_playwright, expect
 HERE = Path(__file__).resolve().parent
 FRAME = {"width": 1920, "height": 1080}
 TOKEN = "local-video-capture"
+LIVE_LABEL = "Live · Nebius Qwen3-30B"
+LIVE_MODEL = "Qwen/Qwen3-30B-A3B-Instruct-2507"
+LIVE_DASHBOARD = """Build a fulfillment dashboard with KPI cards, a daily shipments chart, and a hub table.
+Emit a Stack with a heading, an OverviewCardBlock, then a row Stack with two Cards.
+Define the KPIs first: 1,284 orders shipped, 97.4% on time, and 42 open backlog.
+Use a grouped BarChart titled Daily shipments, 205px tall, with Mon–Fri and
+198, 221, 248, 287, 330 orders. Then use a Table titled Shipments by hub with
+Oakland 512, Reno 428, and Portland 344. Keep all three sections compact."""
+LIVE_CHAT = (
+    "Brief tomorrow’s Reno pickup (08:00). Use a short card with a button labeled "
+    "Show the shift checklist that sends @ToAssistant with the same text. When clicked, "
+    "show these steps: 07:30 confirm capacity, 07:45 print manifest, 08:00 meet carrier."
+)
 
 
 @contextmanager
-def jupyter(work: Path) -> Iterator[str]:
+def jupyter(work: Path, live: bool = False) -> Iterator[str]:
     notebook_dir = work / "notebook"
     notebook_dir.mkdir(exist_ok=True)
     for name in ("demo-video.ipynb", "replay.py"):
         shutil.copy2(HERE / name, notebook_dir / name)
+    if live:
+        path = notebook_dir / "demo-video.ipynb"
+        notebook = json.loads(path.read_text())
+        cells = {cell["id"]: cell for cell in notebook["cells"]}
+        setup = cells["setup"]["source"]
+        del setup[setup.index('if replay_server := globals().get("replay_server"):\n'):-1]
+        setup[setup.index("import os\n")] = "from openui_jupyter.llm import LLM\n"
+        cells["stream"]["source"] = ["%%openui\n", *LIVE_DASHBOARD.splitlines(keepends=True)]
+        cells["chat"]["source"] = [
+            "chat = Chat(llm=LLM(max_tokens=600))\n",
+            "display(chat)\n",
+            f"await chat.ask({LIVE_CHAT!r});",
+        ]
+        path.write_text(json.dumps(notebook))
     settings = work / "settings" / "@jupyterlab" / "apputils-extension"
     settings.mkdir(parents=True, exist_ok=True)
     (settings / "notification.jupyterlab-settings").write_text(
@@ -41,7 +68,8 @@ def jupyter(work: Path) -> Iterator[str]:
         port = probe.getsockname()[1]
     base = f"http://127.0.0.1:{port}"
     env = {
-        **{key: value for key, value in os.environ.items() if not key.lower().endswith("_proxy")},
+        **{key: value for key, value in os.environ.items()
+           if live or not key.lower().endswith("_proxy")},
         "JUPYTER_CONFIG_DIR": str(work / "config"),
         "JUPYTER_DATA_DIR": str(work / "data"),
         "JUPYTER_RUNTIME_DIR": str(work / "runtime"),
@@ -49,6 +77,17 @@ def jupyter(work: Path) -> Iterator[str]:
         "JUPYTERLAB_WORKSPACES_DIR": str(work / "workspaces"),
     }
     env.pop("OPENUI_API_KEY", None)
+    if live:
+        bypass = ",".join(filter(None, [
+            env.get("no_proxy") or env.get("NO_PROXY"), "localhost", "127.0.0.1",
+        ]))
+        env.update(
+            NO_PROXY=bypass,
+            no_proxy=bypass,
+            OPENUI_BASE_URL="https://api.tokenfactory.nebius.com/v1/",
+            OPENUI_MODEL=LIVE_MODEL,
+            OPENUI_API_KEY=os.environ.get("OPENUI_API_KEY") or "proxy",
+        )
     log_path = work / "jupyter.log"
     with log_path.open("w") as log:
         server = subprocess.Popen(
@@ -233,17 +272,81 @@ class Capture:
         await self.caption("@ToAssistant  →  Checklist streamed into chat")
 
 
-async def record(url: str, work: Path, preview: bool) -> None:
+async def record_live(capture: Capture, work: Path, selection: str) -> None:
+    page = capture.page
+    markers = {}
+
+    def mark(name: str) -> None:
+        markers[name] = round(time.monotonic() - capture.start, 3)
+        (work / "live-timing.json").write_text(json.dumps(markers, indent=2) + "\n")
+        print(f"{markers[name]:.3f}s · {name}", flush=True)
+
+    if selection in ("dashboard", "both"):
+        await capture.scene("stream", "Stream a\ndashboard", caption=LIVE_LABEL)
+        mark("dashboard-start")
+        await asyncio.sleep(1.0)
+        mark("dashboard-run")
+        await run_cell(page, "stream")
+        stream = page.locator(".jp-Cell.video-stream")
+        await stream.get_by_text("42", exact=True).first.wait_for(timeout=35_000)
+        mark("dashboard-metrics")
+        await stream.locator("svg rect.bar").first.wait_for(state="attached", timeout=20_000)
+        mark("dashboard-chart")
+        await expect(stream.locator("svg rect.bar")).to_have_count(5)
+        await stream.locator(".openui-table").get_by_text("Portland", exact=True).wait_for()
+        mark("dashboard-table")
+        await page.screenshot(path=work / "live-dashboard.png")
+        await asyncio.sleep(3)
+        mark("dashboard-end")
+
+    if selection in ("chat", "both"):
+        await capture.scene("chat", "Follow up\nin chat", caption=LIVE_LABEL)
+        mark("chat-start")
+        await asyncio.sleep(0.5)
+        mark("chat-run")
+        await run_cell(page, "chat")
+        button = page.get_by_role("button", name="Show the shift checklist", exact=True)
+        await expect(button).to_be_enabled(timeout=10_000)
+        mark("chat-button")
+        await capture.point(button)
+        await asyncio.sleep(1.5)
+        mark("chat-click")
+        await button.click()
+        chat = page.locator(".jp-Cell.video-chat")
+        await chat.get_by_text("07:45", exact=False).last.wait_for(timeout=30_000)
+        await expect(chat.get_by_role("button", name="Send", exact=True)).to_be_enabled(timeout=15_000)
+        mark("chat-checklist")
+        await expect(chat.get_by_role("alert")).to_have_count(0)
+        await page.screenshot(path=work / "live-chat.png")
+        await asyncio.sleep(3)
+        mark("chat-end")
+
+
+async def record(url: str, work: Path, preview: bool, live: str | None = None) -> None:
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(args=["--no-proxy-server"])
         record_options = {} if preview else {"record_video_dir": work, "record_video_size": FRAME}
         context = await browser.new_context(viewport=FRAME, **record_options)
+        video_start = time.monotonic()
         page = await context.new_page()
         try:
-            await page.goto(url, wait_until="domcontentloaded")
+            page.on("pageerror", lambda error: print(f"Browser error: {error}", flush=True))
+            print("Loading JupyterLab", flush=True)
+            await page.goto(url, wait_until="domcontentloaded", timeout=120_000)
+            if live:
+                await page.wait_for_function(
+                    "window.jupyterapp?.commands.hasCommand('docmanager:open')",
+                    timeout=90_000,
+                )
+                await page.evaluate("""() => {
+                    const app = window.jupyterapp;
+                    if (app.shell.currentWidget?.context?.path !== 'demo-video.ipynb') {
+                        void app.commands.execute('docmanager:open', {path: 'demo-video.ipynb'});
+                    }
+                }""")
             await page.wait_for_function(
                 "window.jupyterapp?.shell.currentWidget?.content?.widgets?.length === 6",
-                timeout=90000,
+                timeout=180_000,
             )
             await page.evaluate(
                 """async (markup) => {
@@ -265,10 +368,22 @@ async def record(url: str, work: Path, preview: bool) -> None:
             )
             print("Preparing the notebook kernel", flush=True)
             await run_cell(page, "setup")
+            capture = Capture(page)
+            if live:
+                await page.add_style_tag(content="""
+                    body[data-demo="stream"] .video-stream .cm-editor {
+                        max-height: 104px;
+                    }
+                    body[data-demo="stream"] .video-stream .cm-scroller {
+                        overflow: hidden;
+                    }
+                """)
+                capture.start = video_start
+                await record_live(capture, work, live)
+                return
             await run_cell(page, "form")
             await run_cell(page, "query")
             await expect(page.locator(".openui-table").get_by_text("Oakland", exact=True)).to_be_visible()
-            capture = Capture(page)
             await capture.scene("preroll")
             await asyncio.sleep(1.25)
             await capture.scene("title")
@@ -294,7 +409,8 @@ async def record(url: str, work: Path, preview: bool) -> None:
             await capture.scene("end")
             await capture.at(67.35)
         except Exception:
-            await page.screenshot(path=work / "capture-error.png")
+            with suppress(Exception):
+                await page.screenshot(path=work / "capture-error.png", timeout=5000)
             raise
         finally:
             await context.close()
@@ -307,12 +423,15 @@ async def record(url: str, work: Path, preview: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path, help="Scratch directory for the capture and server log")
-    parser.add_argument("--preview", action="store_true", help="Take notebook layout screenshots")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--preview", action="store_true", help="Take notebook layout screenshots")
+    mode.add_argument("--live", choices=("dashboard", "chat", "both"),
+                      help="Capture live Nebius shots for the Remotion cut")
     args = parser.parse_args()
     work = args.work.resolve()
     work.mkdir(parents=True, exist_ok=True)
-    with jupyter(work) as url:
-        asyncio.run(record(url, work, args.preview))
+    with jupyter(work, live=bool(args.live)) as url:
+        asyncio.run(record(url, work, args.preview, args.live))
 
 
 if __name__ == "__main__":
