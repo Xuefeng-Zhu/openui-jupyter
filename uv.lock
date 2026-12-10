@@ -1297,6 +1297,10 @@ charts = [
     { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
+dataframes = [
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pandas", version = "3.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
 render = [
     { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "ipython", version = "9.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
@@ -1308,7 +1312,7 @@ render = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "openui-jupyter", extra = ["render"] },
+    { name = "openui-jupyter", extra = ["dataframes", "render"] },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -1322,13 +1326,14 @@ requires-dist = [
     { name = "markdown-it-py", marker = "extra == 'render'", specifier = ">=3" },
     { name = "matplotlib", marker = "extra == 'render'", specifier = ">=3.7" },
     { name = "openui-jupyter", extras = ["render"], marker = "extra == 'charts'" },
+    { name = "pandas", marker = "extra == 'dataframes'", specifier = ">=2" },
     { name = "pyuca", specifier = ">=1.2" },
 ]
-provides-extras = ["render", "charts"]
+provides-extras = ["render", "charts", "dataframes"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "openui-jupyter", extras = ["render"] },
+    { name = "openui-jupyter", extras = ["render", "dataframes"] },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.11" },
 ]

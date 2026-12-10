@@ -14,9 +14,10 @@ license-files = ["LICENSE", "tests/fixtures/LICENSE"]
 [project.optional-dependencies]
 render = ["ipython>=8", "ipywidgets>=8", "markdown-it-py>=3", "matplotlib>=3.7"]
 charts = ["openui-jupyter[render]", "bqplot>=0.12"]
+dataframes = ["pandas>=2"]
 
 [dependency-groups]
-dev = ["openui-jupyter[render]", "pytest>=8", "ruff>=0.11"]
+dev = ["openui-jupyter[render,dataframes]", "pytest>=8", "ruff>=0.11"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/openui_jupyter"]

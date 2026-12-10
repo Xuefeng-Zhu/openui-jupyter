@@ -130,6 +130,8 @@ class LLM:
         system_prompt: str | None = None,
     ) -> str:
         """Push each delta into a visible Renderer and return the assembled response."""
+        if system_prompt is None:
+            system_prompt = prompt(tools=view.tool_descriptions)
         parts: list[str] = []
         async with aclosing(self.stream(messages, system_prompt=system_prompt)) as deltas:
             async for delta in deltas:

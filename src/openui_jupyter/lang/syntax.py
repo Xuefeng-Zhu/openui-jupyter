@@ -18,7 +18,8 @@ _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", "'": "'"}
 _JSON_ESCAPES = {**_ESCAPES, '"': '"', "/": "/", "r": "\r", "b": "\b", "f": "\f"}
 
 
-def _content(source: str, final: bool) -> str:
+def message_content(source: str, *, final: bool = True) -> str:
+    """Read the last content section, retaining fences and surrounding prose."""
     marker_prefix = "]]>openui:"
     if not final and not source.endswith("\n"):
         last_line = source.rsplit("\n", 1)[-1]
@@ -85,7 +86,7 @@ def prepare(source: str, *, final: bool = True) -> str:
     block: list[str] | None = None
     quote = ""
     skip = False
-    for line in _content(source, final).splitlines(keepends=True):
+    for line in message_content(source, final=final).splitlines(keepends=True):
         stripped = line.lstrip(" \t")
         if not quote and stripped.startswith("```") and "```" not in stripped[3:]:
             if block is not None:

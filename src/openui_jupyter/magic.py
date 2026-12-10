@@ -7,6 +7,7 @@ from html import escape
 
 import httpx
 import ipywidgets as widgets
+from IPython.core.error import UsageError
 from IPython.core.magic import Magics, cell_magic, magics_class
 from IPython.core.magic_arguments import argument, magic_arguments, parse_argstring
 from IPython.display import display
@@ -29,10 +30,17 @@ class OpenUIMagics(Magics):
         "--base-url", "--endpoint", help="OpenAI-compatible base URL, typically ending in /v1."
     )
     @argument("--preset", choices=tuple(PRESETS), help="Use a preset endpoint.")
+    @argument("--tools", help="Read Python tools from a notebook variable.")
+    @argument("--dataframes", action="store_true", help="Expose DataFrames as query tools.")
     def openui(self, line: str, cell: str) -> None:
         """Render an OpenUI program or stream a generated answer below the cell."""
         args = parse_argstring(self.openui, line)
-        view = Renderer()
+        namespace = self.shell.user_ns
+        if args.tools is not None and args.tools not in namespace:
+            raise UsageError(f"No notebook variable named {args.tools!r}.")
+        view = Renderer(
+            tools=namespace.get(args.tools), dataframes=args.dataframes, namespace=namespace
+        )
         if args.raw:
             view.set_response(cell)
             display(view)
@@ -46,6 +54,7 @@ class OpenUIMagics(Magics):
         async def render() -> None:
             try:
                 await llm.render(view, cell)
+                await view.wait_idle()
             except (CompletionError, httpx.HTTPError, ValueError) as exc:
                 status.value = f'<p role="alert">{escape(str(exc))}</p>'
                 status.layout.display = ""

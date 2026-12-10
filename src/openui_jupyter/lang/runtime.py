@@ -354,6 +354,13 @@ class Runtime:
             return self.read(field.value)
         return deepcopy(self._forms.get(form, {}).get(field.name, {}).get("value", field.value))
 
+    def form_values(self) -> dict[str | None, dict[str, Any]]:
+        """Snapshot persisted unbound field values, grouped by form name."""
+        return {
+            form: {name: deepcopy(field["value"]) for name, field in fields.items()}
+            for form, fields in self._forms.items()
+        }
+
     def validate_form(
         self,
         fields: Sequence[Field],

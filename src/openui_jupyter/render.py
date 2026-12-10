@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -30,9 +31,9 @@ from .lang import (
 from .lang.evaluation import Function
 from .lang.model import Pending, Program
 from .lang.runtime import Frame
-from .lang.tools import Tool, ToolProvider
 from .lang.values import string
 from .library import library_spec
+from .tools import NotebookTools, Tools
 
 _Path = tuple[str | int, ...]
 _Widget = TypeVar("_Widget", bound=widgets.Widget)
@@ -65,7 +66,9 @@ class Renderer(widgets.VBox):
         self,
         library: LibrarySpec | None = None,
         *,
-        tools: Mapping[str, Tool] | ToolProvider | None = None,
+        tools: Tools | None = None,
+        dataframes: bool = False,
+        namespace: Mapping[str, Any] | None = None,
         on_action: Callable[[dict[str, Any]], Any] | None = None,
         functions: Mapping[str, Function] | None = None,
     ):
@@ -73,8 +76,20 @@ class Renderer(widgets.VBox):
         self.add_class("openui-renderer")
         self.layout.width = "100%"
         library = library if library is not None else library_spec()
+        self._tools = (
+            tools
+            if isinstance(tools, NotebookTools) and not dataframes
+            else NotebookTools(tools, dataframes=dataframes, namespace=namespace)
+        )
+        self._action_handlers: list[Callable[[dict[str, Any]], Any]] = []
+        if on_action is not None:
+            self.on_action(on_action)
         self.runtime = Runtime(
-            library, tools=tools, on_event=on_action, functions=functions, keep_pending=True
+            library,
+            tools=self._tools,
+            on_event=self._notify_action,
+            functions=functions,
+            keep_pending=True,
         )
         self._parser = StreamingParser(library)
         self._widgets: dict[_Path, widgets.Widget] = {}
@@ -86,6 +101,36 @@ class Renderer(widgets.VBox):
         self._actions: set[asyncio.Task[None]] = set()
         self._dismissals: dict[_Path, asyncio.TimerHandle] = {}
         self._unsubscribe = self.runtime.subscribe(self._render)
+
+    @property
+    def state(self) -> dict[str, Any]:
+        """Snapshot bindings, page fields and named forms using plain Python values."""
+        forms = self.runtime.form_values()
+        for control in self._controls.values():
+            forms.setdefault(control.form, {})[control.field.name] = self.runtime.read_field(
+                control.field, form=control.form
+            )
+        fields = forms.pop(None, {})
+        return {**self.runtime.state, "fields": fields, "forms": forms}
+
+    @property
+    def tool_descriptions(self) -> list[str | dict[str, Any]]:
+        """Describe the tools exposed to OpenUI and the model."""
+        return self._tools.describe()
+
+    def on_action(self, callback: Callable[[dict[str, Any]], Any], *, remove: bool = False) -> None:
+        """Register or remove a sync or async OpenUI action callback."""
+        if callback in self._action_handlers:
+            if remove:
+                self._action_handlers.remove(callback)
+        elif not remove:
+            self._action_handlers.append(callback)
+
+    async def _notify_action(self, event: dict[str, Any]) -> None:
+        for handler in tuple(self._action_handlers):
+            result = handler(event)
+            if inspect.isawaitable(result):
+                await result
 
     def push(self, chunk: str) -> None:
         """Append a chunk. After end(), the next chunk starts a fresh response."""
@@ -156,6 +201,7 @@ class Renderer(widgets.VBox):
             unsubscribe()
             self._controls.clear()
             self._clicks.clear()
+            self._action_handlers.clear()
             for timer in self._dismissals.values():
                 timer.cancel()
             self._dismissals.clear()
