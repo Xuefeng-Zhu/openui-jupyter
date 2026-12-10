@@ -24,16 +24,16 @@ FRAME = {"width": 1920, "height": 1080}
 TOKEN = "local-video-capture"
 LIVE_LABEL = "Live · Nebius Qwen3-30B"
 LIVE_MODEL = "Qwen/Qwen3-30B-A3B-Instruct-2507"
-LIVE_DASHBOARD = """Build a fulfillment dashboard with KPI cards, a daily shipments chart, and a hub table.
+LIVE_DASHBOARD = """Build a fulfillment dashboard with KPI cards, a shipment chart, and a hub table.
 Emit a Stack with a heading, an OverviewCardBlock, then a row Stack with two Cards.
 Define the KPIs first: 1,284 orders shipped, 97.4% on time, and 42 open backlog.
+Keep KPI cards to their labels and values, without trends or subtitles.
 Use a grouped BarChart titled Daily shipments, 205px tall, with Mon–Fri and
 198, 221, 248, 287, 330 orders. Then use a Table titled Shipments by hub with
 Oakland 512, Reno 428, and Portland 344. Keep all three sections compact."""
 LIVE_CHAT = (
-    "Brief tomorrow’s Reno pickup (08:00). Use a short card with a button labeled "
-    "Show the shift checklist that sends @ToAssistant with the same text. When clicked, "
-    "show these steps: 07:30 confirm capacity, 07:45 print manifest, 08:00 meet carrier."
+    "Brief tomorrow's Reno pickup (08:00) in one short card with one @ToAssistant "
+    "button, Show the shift checklist. Checklist: 07:30 capacity, 07:45 manifest, 08:00 carrier."
 )
 
 
@@ -198,7 +198,7 @@ class Capture:
         )
         await self.at(4.05)
         await run_cell(page, "stream")
-        stream = page.locator(".jp-Cell.video-stream")
+        stream = page.locator(".jp-Cell.video-stream .openui-renderer")
         await expect(stream.get_by_text("42", exact=True)).to_be_visible(timeout=7000)
         await expect(stream.get_by_text("Daily shipments", exact=True)).to_have_count(0)
         await expect(stream.get_by_text("Shipments by hub", exact=True)).to_have_count(0)
@@ -307,15 +307,16 @@ async def record_live(capture: Capture, work: Path, selection: str) -> None:
         await asyncio.sleep(0.5)
         mark("chat-run")
         await run_cell(page, "chat")
-        button = page.get_by_role("button", name="Show the shift checklist", exact=True)
-        await expect(button).to_be_enabled(timeout=10_000)
+        chat = page.locator(".jp-Cell.video-chat")
+        button = chat.get_by_role("button", name="Show the shift checklist", exact=True).first
+        await expect(button).to_be_enabled(timeout=20_000)
         mark("chat-button")
         await capture.point(button)
         await asyncio.sleep(1.5)
         mark("chat-click")
         await button.click()
-        chat = page.locator(".jp-Cell.video-chat")
-        await chat.get_by_text("07:45", exact=False).last.wait_for(timeout=30_000)
+        checklist = chat.locator(".openui-renderer").last.get_by_text("07:45", exact=False).last
+        await checklist.wait_for(timeout=30_000)
         await expect(chat.get_by_role("button", name="Send", exact=True)).to_be_enabled(timeout=15_000)
         mark("chat-checklist")
         await expect(chat.get_by_role("alert")).to_have_count(0)
@@ -388,12 +389,16 @@ async def record(url: str, work: Path, preview: bool, live: str | None = None) -
             if live:
                 await page.add_style_tag(content="""
                     body[data-demo="stream"] .video-stream .cm-editor {
-                        max-height: 104px;
+                        max-height: 72px;
                     }
                     body[data-demo="stream"] .video-stream .cm-scroller {
                         overflow: hidden;
                     }
+                    body[data-demo="chat"] .video-chat .jp-OutputArea-output p {
+                        margin-block: 0.35em;
+                    }
                 """)
+                await capture.scene("preroll")
                 capture.start = video_start
                 await record_live(capture, work, live)
                 return
