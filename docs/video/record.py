@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -32,8 +33,9 @@ Use a grouped BarChart titled Daily shipments, 205px tall, with Mon–Fri and
 198, 221, 248, 287, 330 orders. Then use a Table titled Shipments by hub with
 Oakland 512, Reno 428, and Portland 344. Keep all three sections compact."""
 LIVE_CHAT = (
-    "Brief tomorrow's Reno pickup (08:00) in one short card with one @ToAssistant "
-    "button, Show the shift checklist. Checklist: 07:30 capacity, 07:45 manifest, 08:00 carrier."
+    "Brief tomorrow's 08:00 Reno pickup in two lines and add one @ToAssistant button "
+    "to show the shift checklist. Only after the click, show 07:30 capacity, "
+    "07:45 manifest, and 08:00 carrier."
 )
 
 
@@ -308,18 +310,19 @@ async def record_live(capture: Capture, work: Path, selection: str) -> None:
         mark("chat-run")
         await run_cell(page, "chat")
         chat = page.locator(".jp-Cell.video-chat")
-        button = chat.get_by_role("button", name="Show the shift checklist", exact=True).first
+        button = chat.get_by_role("button", name=re.compile(r"shift checklist", re.IGNORECASE)).first
         await expect(button).to_be_enabled(timeout=20_000)
         mark("chat-button")
         await capture.point(button)
         await asyncio.sleep(1.5)
         mark("chat-click")
         await button.click()
-        checklist = chat.locator(".openui-renderer").last.get_by_text("07:45", exact=False).last
+        checklist = chat.locator(".openui-renderer").nth(1).get_by_text("07:45", exact=False).last
         await checklist.wait_for(timeout=30_000)
         await expect(chat.get_by_role("button", name="Send", exact=True)).to_be_enabled(timeout=15_000)
         mark("chat-checklist")
         await expect(chat.get_by_role("alert")).to_have_count(0)
+        await chat.locator(".openui-renderer").nth(1).scroll_into_view_if_needed()
         await page.screenshot(path=work / "live-chat.png")
         await asyncio.sleep(3)
         mark("chat-end")
