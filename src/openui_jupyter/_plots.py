@@ -1,0 +1,350 @@
+"""OpenUI charts backed by bqplot or a Matplotlib display widget."""
+
+from __future__ import annotations
+
+import math
+from base64 import b64encode
+from dataclasses import dataclass
+from functools import lru_cache
+from io import BytesIO
+from typing import TYPE_CHECKING, Any
+
+import ipywidgets as widgets
+
+from .lang import Element
+from .lang.values import string
+
+if TYPE_CHECKING:
+    from .render import Renderer, _Path
+
+
+CHARTS = {
+    "BarChart",
+    "HorizontalBarChart",
+    "LineChart",
+    "AreaChart",
+    "PieChart",
+    "ScatterChart",
+    "RadarChart",
+    "RadialChart",
+    "SingleStackedBarChart",
+}
+_PALETTE = ("#4775d1", "#129483", "#d36b2d", "#8a60c5", "#c75079", "#4382a5")
+
+
+@dataclass(frozen=True)
+class _Series:
+    name: str
+    x: tuple[Any, ...]
+    y: tuple[float, ...]
+    sizes: tuple[float, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Chart:
+    kind: str
+    series: tuple[_Series, ...]
+    x_label: str
+    y_label: str
+    variant: str
+    appearance: str
+    height: int
+
+
+def _float(value: Any) -> float:
+    return float(value) if isinstance(value, (float, int)) and math.isfinite(value) else math.nan
+
+
+def _chart(node: Element) -> _Chart:
+    props = node.props
+    kind = node.type
+    labels = tuple(map(string, props.get("labels", ())))
+    series = []
+    if kind == "ScatterChart":
+        for item in props.get("datasets", ()):
+            if not isinstance(item, Element):
+                continue
+            points = [
+                point.props for point in item.props.get("points", ()) if isinstance(point, Element)
+            ]
+            coordinates = [
+                (_float(point.get("x")), _float(point.get("y")), _float(point.get("z")))
+                for point in points
+            ]
+            coordinates = [
+                (x, y, z) for x, y, z in coordinates if math.isfinite(x) and math.isfinite(y)
+            ]
+            if coordinates:
+                x, y, z = map(tuple, zip(*coordinates, strict=True))
+                sizes = tuple(size if math.isfinite(size) and size > 0 else 4.0 for size in z)
+                series.append(_Series(string(item.props.get("name")), x, y, sizes))
+    elif kind in {"PieChart", "RadialChart", "SingleStackedBarChart"}:
+        pairs = tuple(zip(labels, map(_float, props.get("values", ()))))
+        pairs = tuple((label, val) for label, val in pairs if math.isfinite(val))
+        if pairs:
+            if kind == "SingleStackedBarChart":
+                series = [_Series(label, ("",), (value,)) for label, value in pairs]
+            else:
+                series = [
+                    _Series(
+                        "",
+                        tuple(label for label, _ in pairs),
+                        tuple(max(0, val) for _, val in pairs),
+                    )
+                ]
+    else:
+        for item in props.get("series", ()):
+            if isinstance(item, Element):
+                values = tuple(map(_float, item.props.get("values", ())))[: len(labels)]
+                if values:
+                    values += (math.nan,) * (len(labels) - len(values))
+                    series.append(_Series(string(item.props.get("category")), labels, values))
+    return _Chart(
+        kind,
+        tuple(series),
+        string(props.get("xLabel")),
+        string(props.get("yLabel")),
+        string(props.get("variant")),
+        string(props.get("appearance")),
+        int(props.get("height", 300)),
+    )
+
+
+@lru_cache(maxsize=1)
+def _bqplot():
+    try:
+        import bqplot
+    except ImportError:
+        return None
+    return bqplot
+
+
+def render_chart(view: Renderer, path: _Path, node: Element) -> widgets.Widget:
+    chart = _chart(node)
+    # Keep the same chart widget alive through data and title updates.
+    bqplot = _bqplot()
+    if bqplot is not None and chart.kind not in {"RadarChart", "RadialChart"}:
+        return _render_bqplot(view, path, chart, bqplot)
+    return _render_matplotlib(view, path, chart)
+
+
+def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widgets.Widget:
+    figure = view._widget(path, bq.Figure)
+    figure.layout.height = f"{max(120, chart.height)}px"
+    figure.layout.width = "100%"
+    horizontal = chart.kind in {"HorizontalBarChart", "SingleStackedBarChart"}
+    scatter = chart.kind == "ScatterChart"
+    marks = []
+    axes = []
+    with figure.hold_sync():
+        figure.fig_margin = {"top": 20, "left": 65, "right": 30, "bottom": 55}
+        if chart.kind == "PieChart":
+            pie = view._widget((*path, "pie"), bq.Pie)
+            series = chart.series[0] if chart.series else _Series("", (), ())
+            with pie.hold_sync():
+                pie.sizes = series.y if any(series.y) else []
+                pie.labels = list(series.x) if any(series.y) else []
+                pie.colors = list(_PALETTE)
+                pie.display_labels = "outside"
+                pie.inner_radius = 38 if chart.variant == "donut" else 0
+                pie.radius = 85
+                pie.start_angle = -90 if chart.appearance == "semiCircular" else 0
+                pie.end_angle = 90 if chart.appearance == "semiCircular" else 360
+            marks.append(pie)
+        else:
+            x = view._widget((*path, "x-scale"), bq.LinearScale if scatter else bq.OrdinalScale)
+            y = view._widget((*path, "y-scale"), bq.LinearScale)
+            scales = {"x": x, "y": y}
+            if chart.kind != "SingleStackedBarChart":
+                for key, scale, orientation, label in (
+                    (
+                        "x",
+                        x,
+                        "vertical" if horizontal else "horizontal",
+                        chart.y_label if horizontal else chart.x_label,
+                    ),
+                    (
+                        "y",
+                        y,
+                        "horizontal" if horizontal else "vertical",
+                        chart.x_label if horizontal else chart.y_label,
+                    ),
+                ):
+                    axis = view._widget((*path, key, "axis"), bq.Axis, scale=scale)
+                    axis.label = label
+                    axis.orientation = orientation
+                    axes.append(axis)
+            if chart.kind in {"BarChart", "HorizontalBarChart", "SingleStackedBarChart"}:
+                bars = view._widget((*path, "bars"), bq.Bars)
+                with bars.hold_sync():
+                    bars.scales = scales
+                    bars.x = chart.series[0].x if chart.series else []
+                    bars.y = [series.y for series in chart.series]
+                    bars.labels = [series.name for series in chart.series]
+                    bars.display_legend = len(chart.series) > 1
+                    bars.type = (
+                        "stacked"
+                        if chart.variant == "stacked" or chart.kind == "SingleStackedBarChart"
+                        else "grouped"
+                    )
+                    bars.orientation = "horizontal" if horizontal else "vertical"
+                    bars.colors = list(_PALETTE)
+                    bars.tooltip = view._widget(
+                        (*path, "bar-tooltip"), bq.Tooltip, fields=["x", "y"]
+                    )
+                marks.append(bars)
+            else:
+                for index, series in enumerate(chart.series):
+                    mark = view._widget((*path, "mark", index), bq.Scatter if scatter else bq.Lines)
+                    with mark.hold_sync():
+                        mark.scales = scales
+                        mark.x, mark.y = series.x, series.y
+                        mark.labels = [series.name]
+                        mark.colors = [_PALETTE[index % len(_PALETTE)]]
+                        mark.display_legend = len(chart.series) > 1
+                        if scatter:
+                            size = view._widget((*path, "size", index), bq.LinearScale)
+                            mark.scales = {**scales, "size": size}
+                            mark.size = series.sizes
+                            mark.tooltip = view._widget(
+                                (*path, "point-tooltip", index), bq.Tooltip, fields=["x", "y"]
+                            )
+                        else:
+                            mark.interpolation = {"step": "step-after", "natural": "basis"}.get(
+                                chart.variant, "linear"
+                            )
+                            if chart.kind == "AreaChart":
+                                mark.fill = "bottom"
+                                mark.fill_opacities = [0.2]
+                    marks.append(mark)
+        figure.axes = axes
+        figure.marks = marks
+    return figure
+
+
+def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Output:
+    output = view._widget(path, widgets.Output)
+    if getattr(output, "_openui_chart", None) == chart:
+        return output
+    if not chart.series:
+        output.outputs = ()
+        return output
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    polar = chart.kind in {"RadarChart", "RadialChart"}
+    figure = Figure(figsize=(7, max(chart.height, 120) / 100), layout="constrained")
+    ax = figure.add_subplot(projection="polar" if polar else None)
+    kind = chart.kind
+    horizontal = kind in {"HorizontalBarChart", "SingleStackedBarChart"}
+    if kind == "PieChart":
+        series = chart.series[0]
+        if sum(series.y) > 0:
+            values, labels = series.y, series.x
+            if chart.appearance == "semiCircular":
+                values, labels = (*values, sum(values)), (*labels, "")
+            colors = [_PALETTE[index % len(_PALETTE)] for index in range(len(values))]
+            if chart.appearance == "semiCircular":
+                colors[-1] = "none"
+            ax.pie(
+                values,
+                labels=labels,
+                colors=colors,
+                startangle=0,
+                wedgeprops={
+                    "width": 0.55 if chart.variant == "donut" else 1,
+                },
+            )
+            if chart.appearance == "semiCircular":
+                ax.set_ylim(-0.1, 1.2)
+    elif kind == "ScatterChart":
+        for index, series in enumerate(chart.series):
+            max_size = max(series.sizes)
+            ax.scatter(
+                series.x,
+                series.y,
+                s=[15 + 70 * val / max_size for val in series.sizes],
+                label=series.name,
+                color=_PALETTE[index % len(_PALETTE)],
+            )
+    else:
+        labels = chart.series[0].x
+        positions = list(range(len(labels)))
+        if polar:
+            positions = [i * math.tau / len(labels) for i in positions]
+        stacked = chart.variant == "stacked" or kind == "SingleStackedBarChart"
+        positive, negative = [0.0] * len(positions), [0.0] * len(positions)
+        for index, series in enumerate(chart.series):
+            color = _PALETTE[index % len(_PALETTE)]
+            values = series.y
+            if kind in {"BarChart", "HorizontalBarChart", "SingleStackedBarChart", "RadialChart"}:
+                width = 0.8 if stacked else 0.8 / len(chart.series)
+                locations = positions
+                offsets = [0.0] * len(positions)
+                if stacked:
+                    for i, val in enumerate(values):
+                        if math.isfinite(val):
+                            bases = positive if val >= 0 else negative
+                            offsets[i] = bases[i]
+                            bases[i] += val
+                else:
+                    shift = (index - (len(chart.series) - 1) / 2) * width
+                    locations = [pos + shift for pos in positions]
+                if horizontal:
+                    ax.barh(
+                        locations,
+                        values,
+                        height=width,
+                        left=offsets,
+                        label=series.name,
+                        color=color,
+                    )
+                else:
+                    ax.bar(
+                        locations,
+                        values,
+                        width=width,
+                        bottom=offsets,
+                        label=series.name,
+                        color=color,
+                    )
+            else:
+                x, y = positions, values
+                if kind == "RadarChart":
+                    x, y = [*positions, positions[0]], (*values, values[0])
+                    ax.fill(x, y, color=color, alpha=0.15)
+                style = "steps-post" if chart.variant == "step" else "default"
+                ax.plot(x, y, color=color, label=series.name, drawstyle=style)
+                if kind == "AreaChart":
+                    ax.fill_between(
+                        x,
+                        y,
+                        alpha=0.22,
+                        color=color,
+                        step="post" if chart.variant == "step" else None,
+                    )
+        if horizontal:
+            ax.set_yticks(positions, labels)
+            ax.invert_yaxis()
+        else:
+            ax.set_xticks(positions, labels, rotation=25 if len(labels) > 5 and not polar else 0)
+    ax.set_xlabel(chart.x_label)
+    ax.set_ylabel(chart.y_label)
+    if len(chart.series) > 1 and any(series.name for series in chart.series):
+        ax.legend(loc="best")
+    if not polar and kind != "PieChart":
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.grid(axis="x" if horizontal else "y", alpha=0.2)
+        ax.set_axisbelow(True)
+    data = BytesIO()
+    FigureCanvasAgg(figure).print_png(data)
+    output.outputs = (
+        {
+            "output_type": "display_data",
+            "data": {"image/png": b64encode(data.getvalue()).decode("ascii")},
+            "metadata": {"image/png": {"alt": kind}},
+        },
+    )
+    output._openui_chart = chart
+    return output

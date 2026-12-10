@@ -192,8 +192,13 @@ class Runtime:
         self._tools.start()
         return self._render()
 
-    async def wait_idle(self) -> None:
-        """Wait for active query work. Periodic refresh timers remain scheduled."""
+    async def wait_idle(self, *, include_events: bool = False) -> None:
+        """Wait for queries and, optionally, asynchronous host event handlers."""
+        if include_events:
+            current = asyncio.current_task()
+            pending = self._event_tasks - {current}
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
         await self._tools.wait_idle()
 
     async def aclose(self) -> None:
@@ -374,12 +379,17 @@ class Runtime:
         return not errors
 
     async def dispatch(
-        self, action: Any, *, form: str | None = None, fields: Sequence[Field] = ()
+        self,
+        action: Any,
+        *,
+        form: str | None = None,
+        fields: Sequence[Field] = (),
+        validate: bool = True,
     ) -> bool:
         """Execute one action plan using the current state and nearest form."""
         if not self.program.final or not isinstance(action, (Action, dict)):
             return False
-        if fields and not self.validate_form(fields, form=form):
+        if validate and fields and not self.validate_form(fields, form=form):
             return False
         if self._event_errors:
             self._event_errors = ()

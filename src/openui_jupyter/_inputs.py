@@ -1,0 +1,235 @@
+"""Native form controls and their OpenUI value shapes."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Mapping
+from datetime import date
+from html import escape
+from typing import TYPE_CHECKING, Any
+
+import ipywidgets as widgets
+
+from .lang import Element, Field
+from .lang.model import Pending
+from .lang.values import string
+
+if TYPE_CHECKING:
+    from .render import Renderer, _Path
+
+
+INPUTS = {
+    "Input",
+    "TextArea",
+    "Select",
+    "RadioGroup",
+    "CheckBoxGroup",
+    "SwitchGroup",
+    "DatePicker",
+    "Slider",
+    "Chips",
+    "OptionCards",
+}
+
+
+def _date(value: Any) -> date | None:
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value[:10])
+        except ValueError:
+            pass
+    return None
+
+
+def _range(start: widgets.DatePicker, end: widgets.DatePicker) -> dict[str, str] | None:
+    values = {
+        key: widget.value.isoformat()
+        for key, widget in (("from", start), ("to", end))
+        if widget.value
+    }
+    return values or None
+
+
+def _selection(
+    view: Renderer,
+    path: _Path,
+    kind: str,
+    props: Mapping[str, Any],
+    value: Any,
+) -> tuple[widgets.Widget, Callable[[], Any]]:
+    options = []
+    for item in props.get("items", ()):
+        if isinstance(item, Element) and "value" in item.props and not item.props.get("disabled"):
+            label = item.props.get("label", item.props.get("title"))
+            options.append((string(label), item.props["value"]))
+    allowed = {val for _, val in options}
+    if kind == "Select":
+        control = view._widget(path, widgets.Dropdown)
+        control.options = [(string(props.get("placeholder")) or "Select…", None), *options]
+        control.value = value if isinstance(value, str) and value in allowed else None
+    elif kind == "RadioGroup":
+        control = view._widget(path, widgets.RadioButtons)
+        control.options = options
+        control.value = value if isinstance(value, str) and value in allowed else None
+    elif props.get("type") == "multiple":
+        control = view._widget(path, widgets.SelectMultiple)
+        control.options = options
+        control.rows = min(6, max(2, len(options)))
+        selected = value if isinstance(value, list) else ([] if value is None else [value])
+        control.value = tuple(dict.fromkeys(val for val in selected if val in allowed))
+        return control, lambda: list(control.value)
+    else:
+        control = view._widget(path, widgets.ToggleButtons)
+        control.options = options
+        control.value = value if isinstance(value, str) and value in allowed else None
+    return control, lambda: control.value
+
+
+def _slider(
+    view: Renderer,
+    path: _Path,
+    props: Mapping[str, Any],
+    value: Any,
+) -> tuple[widgets.Widget, Callable[[], list[float]]]:
+    lower, upper = props.get("min", 0), props.get("max", 100)
+    lower, upper = sorted((lower, upper))
+    step = props.get("step", (upper - lower) / 100 if props.get("variant") == "continuous" else 1)
+    step = step if math.isfinite(step) and step > 0 else 1
+    selected = value if isinstance(value, list) and value else props.get("defaultValue") or [lower]
+    points = sorted(
+        min(upper, max(lower, point))
+        for point in selected[:2]
+        if isinstance(point, (float, int)) and math.isfinite(point)
+    ) or [lower]
+    if len(points) == 2:
+        slider = view._widget(path, widgets.FloatRangeSlider)
+
+        def read() -> list[float]:
+            return list(slider.value)
+
+        new_value = tuple(points)
+    else:
+        slider = view._widget(path, widgets.FloatSlider)
+
+        def read() -> list[float]:
+            return [slider.value]
+
+        new_value = points[0]
+    with slider.hold_sync():
+        # A disjoint range must be moved through an overlapping bound.
+        if lower > slider.max:
+            slider.max = upper
+        slider.min, slider.max = lower, upper
+        slider.step = step
+        slider.value = new_value
+        slider.continuous_update = False
+    return slider, read
+
+
+def render_input(
+    view: Renderer,
+    path: _Path,
+    node: Element,
+    form: str | None,
+) -> widgets.Widget:
+    props = node.props
+    kind = node.type
+    field = Field(
+        string(props.get("name")),
+        kind.lower(),
+        props.get("value", props.get("defaultValue")),
+        props.get("rules"),
+    )
+    value = view.runtime.read_field(field, form=form)
+    label = string(props.get("label")) or field.name
+    widgets_to_bind = []
+    if kind in {"CheckBoxGroup", "SwitchGroup"}:
+        defaults = value if isinstance(value, dict) else {}
+        group = view._widget(path, widgets.VBox)
+        children = []
+        items = {}
+        for index, item in enumerate(props.get("items", ())):
+            if isinstance(item, Pending):
+                children.append(view._placeholder((*path, "pending", index)))
+            if not isinstance(item, Element):
+                continue
+            name = string(item.props.get("name"))
+            checkbox = view._widget((*path, "option", item.component_id, name), widgets.Checkbox)
+            checkbox.description = string(item.props.get("label")) or name
+            checkbox.tooltip = string(item.props.get("description"))
+            checkbox.indent = False
+            checkbox.value = bool(defaults.get(name, item.props.get("defaultChecked")))
+            widgets_to_bind.append(checkbox)
+            children.append(checkbox)
+            items[name] = checkbox
+
+        def read() -> dict[str, bool]:
+            return {key: checkbox.value for key, checkbox in items.items()}
+
+        if value is None and field.value is None:
+            field = Field(field.name, field.component_type, read(), field.rules)
+        view._set_children(group, tuple(children))
+        widget = group
+    elif kind == "DatePicker" and props.get("mode") == "range":
+        pair = view._widget(path, widgets.HBox)
+        start = view._widget((*path, "start"), widgets.DatePicker)
+        end = view._widget((*path, "end"), widgets.DatePicker)
+        dates = value if isinstance(value, dict) else {}
+        start.value, end.value = _date(dates.get("from")), _date(dates.get("to"))
+        start.description, end.description = "From", "To"
+        view._set_children(pair, (start, end))
+        widgets_to_bind.extend((start, end))
+
+        def read() -> dict[str, str] | None:
+            return _range(start, end)
+
+        widget = pair
+    else:
+        if kind in {"Input", "TextArea"}:
+            cls = widgets.Text
+            if kind == "TextArea":
+                cls = widgets.Textarea
+            elif props.get("type") == "password":
+                cls = widgets.Password
+            control = view._widget(path, cls)
+            control.placeholder = string(props.get("placeholder"))
+            control.value = string(value)
+            if kind == "TextArea":
+                control.rows = max(1, int(props.get("rows", 3)))
+
+            def read() -> str:
+                return control.value
+
+        elif kind == "DatePicker":
+            control = view._widget(path, widgets.DatePicker)
+            control.value = _date(value)
+
+            def read() -> str | None:
+                return control.value.isoformat() if control.value else None
+
+        elif kind == "Slider":
+            control, read = _slider(view, path, props, value)
+            if field.value is None:
+                field = Field(field.name, field.component_type, read(), field.rules)
+        else:
+            control, read = _selection(view, path, kind, props, value)
+        control.description = label
+        widgets_to_bind.append(control)
+        widget = control
+
+    for control in widgets_to_bind:
+        control.disabled = not view.runtime.program.final
+        view._bind(control, field, form, read)
+        control._openui_component_id = node.component_id
+
+    if not field.rules:
+        return widget
+    box = view._widget((*path, "validation"), widgets.VBox)
+    error = view.runtime.field_errors.get(form, {}).get(field.name)
+    status = view._html((*path, "validation-message"), escape(error or ""))
+    status.add_class("openui-field-error")
+    status.layout.display = "" if error else "none"
+    view._set_children(box, (widget, status))
+    return box

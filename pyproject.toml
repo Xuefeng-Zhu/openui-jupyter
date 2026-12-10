@@ -12,7 +12,8 @@ license = "MIT"
 license-files = ["LICENSE", "tests/fixtures/LICENSE"]
 
 [project.optional-dependencies]
-render = ["ipywidgets>=8"]
+render = ["ipywidgets>=8", "markdown-it-py>=3", "matplotlib>=3.7"]
+charts = ["openui-jupyter[render]", "bqplot>=0.12"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.11"]

@@ -43,7 +43,7 @@ class Signature:
     ) -> Signature:
         required = set(schema.get("required", ()))
         params = tuple(
-            Parameter(name, prop, name in required)
+            Parameter(name, prop, name in required and "default" not in prop)
             for name, prop in schema.get("properties", {}).items()
         )
         return cls(params, returns, frozenset(_BINDING.findall(signature)))
