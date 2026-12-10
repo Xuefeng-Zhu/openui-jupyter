@@ -12,7 +12,7 @@ from dataclasses import field as dataclass_field
 from typing import Any, TypeVar
 
 from .evaluation import Context, Evaluator, Function
-from .model import Action, Binding, Deferred, Discard, Element, OpenUIError, Program
+from .model import Action, Binding, Deferred, Discard, Element, OpenUIError, Pending, Program
 from .parser import merge, parse
 from .schema import LibrarySpec
 from .syntax import Call, Kind, Literal, Ref
@@ -48,7 +48,11 @@ def _summary(value: Any, deferred: Callable[[Deferred], Any]) -> Any:
         return [_summary(item, deferred) for item in value]
     if isinstance(value, dict):
         return {key: _summary(item, deferred) for key, item in value.items()}
-    if value is MISSING or (isinstance(value, float) and not math.isfinite(value)):
+    if (
+        value is MISSING
+        or isinstance(value, Pending)
+        or (isinstance(value, float) and not math.isfinite(value))
+    ):
         return None
     return value
 
@@ -98,12 +102,14 @@ class Runtime:
         on_event: Callable[[dict[str, Any]], Any] | None = None,
         form_state: Mapping[str | None, Mapping[str, Any]] | None = None,
         on_errors: Callable[[tuple[OpenUIError, ...]], None] | None = None,
+        keep_pending: bool = False,
     ):
         self.library = library
         self.program = Program({}, None)
         self.frame: Frame | None = None
         self._source: str | None = None
         self._functions = dict(functions or {})
+        self._keep_pending = keep_pending
         self._state = deepcopy(dict(state or {}))
         self._written = set(self._state)
         self._defaults: dict[str, Any] = {}
@@ -272,6 +278,7 @@ class Runtime:
             result,
             functions=self._functions,
             final=program.final,
+            keep_pending=self._keep_pending,
         )
         return evaluator
 
@@ -336,6 +343,12 @@ class Runtime:
         fields[field.name] = {"value": deepcopy(value), "componentType": field.component_type}
         return self._render()
 
+    def read_field(self, field: Field, *, form: str | None = None) -> Any:
+        """Return the current value of a native field, including unbound edits."""
+        if isinstance(field.value, Binding):
+            return self.read(field.value)
+        return deepcopy(self._forms.get(form, {}).get(field.name, {}).get("value", field.value))
+
     def validate_form(
         self,
         fields: Sequence[Field],
@@ -345,17 +358,14 @@ class Runtime:
         override: Mapping[str, Any] | None = None,
     ) -> bool:
         """Check current field values, retaining messages for native controls."""
-        stored = self._forms.get(form, {})
         errors = self.field_errors.setdefault(form, {})
         if not partial:
             errors.clear()
         for field in fields:
             if override is not None and field.name in override:
                 value = override[field.name]
-            elif isinstance(field.value, Binding):
-                value = self.read(field.value)
             else:
-                value = stored.get(field.name, {}).get("value", field.value)
+                value = self.read_field(field, form=form)
             error = validate_field(value, field.rules)
             if error:
                 errors[field.name] = error
@@ -444,7 +454,11 @@ class Runtime:
         else:
             event["formName"] = form
             event["formState"] = {form: fields}
-        result = self._on_event(event)
+        try:
+            result = self._on_event(event)
+        except Exception as error:
+            self._report_event_error(error)
+            return
         if inspect.isawaitable(result):
             task = asyncio.ensure_future(result)
             self._event_tasks.add(task)
@@ -453,5 +467,8 @@ class Runtime:
     def _finish_event(self, task: asyncio.Future[Any]) -> None:
         self._event_tasks.discard(task)
         if not task.cancelled() and (error := task.exception()) is not None:
-            self._event_errors += (OpenUIError("runtime", "runtime-error", str(error)),)
-            self._render()
+            self._report_event_error(error)
+
+    def _report_event_error(self, error: BaseException) -> None:
+        self._event_errors += (OpenUIError("runtime", "runtime-error", str(error)),)
+        self._render()

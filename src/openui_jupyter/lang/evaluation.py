@@ -8,7 +8,17 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from .model import Action, ActionStep, Binding, Component, Deferred, Discard, Element, OpenUIError
+from .model import (
+    Action,
+    ActionStep,
+    Binding,
+    Component,
+    Deferred,
+    Discard,
+    Element,
+    OpenUIError,
+    Pending,
+)
 from .parser import path_at, value_matches
 from .schema import ACTIONS, BUILTINS, LibrarySpec, Parameter, Schema, Signature, alternatives
 from .syntax import (
@@ -55,6 +65,7 @@ class Evaluator:
         functions: Mapping[str, Function] | None = None,
         final: bool = True,
         defaults: bool = False,
+        keep_pending: bool = False,
     ):
         self.library = library
         self.statements = statements
@@ -63,6 +74,7 @@ class Evaluator:
         self.functions = functions or {}
         self.final = final
         self.defaults = defaults
+        self.keep_pending = keep_pending and not final
         self.errors: list[OpenUIError] = []
 
     def error(self, ctx: Context, message: str, *, hint: str | None = None) -> None:
@@ -150,7 +162,7 @@ class Evaluator:
         *,
         keep_null: bool = False,
     ) -> tuple[Any, bool]:
-        if value is MISSING or (value is None and keep_null):
+        if value is MISSING or isinstance(value, Pending) or (value is None and keep_null):
             return value, False
         schema = self.library.data_schema(schema)
         if (
@@ -187,6 +199,18 @@ class Evaluator:
             return deepcopy(parameter.schema["default"]), bad
         return value, bad
 
+    def _view_prop(self, prop: Expr, ctx: Context) -> Any:
+        if isinstance(prop, Array):
+            return [
+                value
+                for index, item in enumerate(prop.items)
+                if (value := self._view_prop(item, ctx.child(index))) is not MISSING
+            ]
+        value = self.value(prop, ctx)
+        if value is MISSING and isinstance(prop, Ref) and prop.name not in self.statements:
+            return Pending(prop.name)
+        return value
+
     def _component(self, expr: Component, ctx: Context) -> Any:
         signature = self.library.components[expr.name]
         ctx = replace(ctx, component=expr.name, path="")
@@ -201,7 +225,15 @@ class Evaluator:
             ):
                 props[key] = Binding(prop.name)
                 continue
-            value = self.value(prop, prop_ctx) if prop is not None else MISSING
+            value = MISSING
+            if prop is not None:
+                schema = parameter.schema
+                component_slot = self.library.slot(schema) == "component"
+                if schema.get("type") == "array":
+                    items = schema.get("items", {})
+                    component_slot = not items or self.library.slot(items) == "component"
+                evaluate = self._view_prop if self.keep_pending and component_slot else self.value
+                value = evaluate(prop, prop_ctx)
             value, bad = self._parameter(value, parameter, prop_ctx, keep_null=True)
             if value is MISSING and parameter.required and (bad or self.final):
                 if not bad and prop is not None:

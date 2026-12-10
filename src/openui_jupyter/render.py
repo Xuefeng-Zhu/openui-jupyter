@@ -1,1 +1,331 @@
-"""Reserved for the ipywidgets renderer."""
+"""Native ipywidgets view of a streaming OpenUI runtime."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from html import escape
+from typing import Any, TypeVar
+
+import ipywidgets as widgets
+
+from .lang import Action, ActionStep, Element, Field, LibrarySpec, Runtime, StreamingParser
+from .lang.evaluation import Function
+from .lang.model import Pending, Program
+from .lang.runtime import Frame
+from .lang.tools import Tool, ToolProvider
+from .lang.values import string
+
+_Path = tuple[str | int, ...]
+_Widget = TypeVar("_Widget", bound=widgets.Widget)
+
+
+@dataclass
+class _Control:
+    field: Field
+    form: str | None
+
+
+@dataclass
+class _Click:
+    action: Any
+    form: str | None
+
+
+class Renderer(widgets.VBox):
+    """Display OpenUI in a notebook and feed it with push(), end() or set_response().
+
+    The renderer owns one runtime. Its state survives subsequent responses and
+    can also be read or changed through the public runtime attribute.
+    """
+
+    def __init__(
+        self,
+        library: LibrarySpec,
+        *,
+        tools: Mapping[str, Tool] | ToolProvider | None = None,
+        on_action: Callable[[dict[str, Any]], Any] | None = None,
+        functions: Mapping[str, Function] | None = None,
+    ):
+        super().__init__()
+        self.runtime = Runtime(
+            library, tools=tools, on_event=on_action, functions=functions, keep_pending=True
+        )
+        self._parser = StreamingParser(library)
+        self._widgets: dict[_Path, widgets.Widget] = {}
+        self._seen: set[_Path] = set()
+        self._controls: dict[widgets.Widget, _Control] = {}
+        self._clicks: dict[widgets.Button, _Click] = {}
+        self._updating = False
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._actions: set[asyncio.Task[None]] = set()
+        self._unsubscribe = self.runtime.subscribe(self._render)
+
+    def push(self, chunk: str) -> None:
+        """Append a chunk. After end(), the next chunk starts a fresh response."""
+        self._load(self._parser.push(chunk))
+
+    def end(self) -> None:
+        """Finalize the current response and enable actions and queries."""
+        self._load(self._parser.end())
+
+    def set_response(self, text: str) -> None:
+        """Replace the source with a complete response."""
+        self._parser = StreamingParser(self.runtime.library)
+        self._load(self._parser.push(text, final=True))
+
+    def _load(self, program: Program) -> None:
+        self.runtime.load(program)
+        if program.final:
+            self._start_queries()
+
+    def _start(self) -> None:
+        loop = asyncio.get_running_loop()
+        if self._loop is not loop:
+            self._loop = loop
+            self.runtime.start()
+
+    def _start_queries(self) -> None:
+        if not self.runtime.program.query_dependencies:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(self.wait_idle())
+        else:
+            self._start()
+
+    async def wait_idle(self) -> None:
+        """Wait for widget-triggered actions and active queries."""
+        self._start()
+        while self._actions:
+            await asyncio.gather(*tuple(self._actions))
+        await self.runtime.wait_idle()
+
+    async def aclose(self) -> None:
+        """Close the widgets and wait for the renderer's background work to stop."""
+        self._close_widgets()
+        actions = tuple(self._actions)
+        for task in actions:
+            task.cancel()
+        if actions:
+            await asyncio.gather(*actions, return_exceptions=True)
+        await self.runtime.aclose()
+
+    def close(self) -> None:
+        if not self._close_widgets():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(self.aclose())
+        else:
+            loop.create_task(self.aclose())
+
+    def _close_widgets(self) -> bool:
+        if self.comm is None:
+            return False
+        unsubscribe = getattr(self, "_unsubscribe", None)
+        if unsubscribe is not None:
+            unsubscribe()
+            self._controls.clear()
+            self._clicks.clear()
+            self.children = ()
+            for widget in self._widgets.values():
+                widget.close()
+            self._widgets.clear()
+        super().close()
+        return unsubscribe is not None
+
+    def _render(self, _frame: Frame) -> None:
+        self.runtime.render_view(self._draw)
+
+    def _draw(self, frame: Frame) -> Renderer:
+        self._seen.clear()
+        self._controls.clear()
+        self._clicks.clear()
+        self._updating = True
+        try:
+            if frame.root is not None:
+                children = (self._element(frame.root, ("root", frame.root.type), None),)
+            elif not frame.program.final:
+                children = (self._placeholder(("pending-root",)),)
+            else:
+                children = ()
+            self._set_children(self, children)
+        finally:
+            self._updating = False
+        for path in self._widgets.keys() - self._seen:
+            self._widgets.pop(path).close()
+        return self
+
+    def _widget(self, path: _Path, cls: type[_Widget]) -> _Widget:
+        self._seen.add(path)
+        widget = self._widgets.get(path)
+        if not isinstance(widget, cls):
+            if widget is not None:
+                widget.close()
+            widget = self._widgets[path] = cls()
+            if isinstance(widget, widgets.Button):
+                widget.on_click(self._clicked)
+            elif isinstance(widget, widgets.ValueWidget) and not isinstance(widget, widgets.HTML):
+                widget.observe(self._changed, names="value")
+        return widget
+
+    @staticmethod
+    def _set_children(box: widgets.Box, children: tuple[widgets.Widget, ...]) -> None:
+        if box.children != children:
+            box.children = children
+
+    def _html(self, path: _Path, markup: str) -> widgets.HTML:
+        widget = self._widget(path, widgets.HTML)
+        widget.value = markup
+        return widget
+
+    def _placeholder(self, path: _Path) -> widgets.HTML:
+        return self._html(path, '<span role="status" aria-label="Loading">…</span>')
+
+    def _children(self, path: _Path, values: Any, form: str | None) -> tuple[widgets.Widget, ...]:
+        siblings: Counter[str] = Counter()
+        result: list[widgets.Widget] = []
+        for index, value in enumerate(values if isinstance(values, (list, tuple)) else [values]):
+            if isinstance(value, Element):
+                identity = value.component_id
+                child_path = (*path, identity, siblings[identity], value.type)
+                siblings[identity] += 1
+                result.append(self._element(value, child_path, form))
+            elif isinstance(value, Pending):
+                result.append(self._placeholder((*path, "pending", index)))
+            elif isinstance(value, (list, tuple)):
+                result.extend(self._children((*path, "array", index), value, form))
+            elif value is not None:
+                result.append(self._html((*path, "value", index), escape(string(value))))
+        return tuple(result)
+
+    def _element(self, node: Element, path: _Path, form: str | None) -> widgets.Widget:
+        props = node.props
+        if node.type in {"Stack", "Card", "Form", "Buttons"}:
+            widget = self._widget(path, widgets.Box)
+            if node.type == "Form":
+                form = string(props.get("name"))
+            children = self._children((*path, "children"), props.get("children"), form)
+            children += self._children((*path, "fields"), props.get("fields"), form)
+            children += self._children((*path, "buttons"), props.get("buttons"), form)
+            if title := props.get("title"):
+                children = (
+                    self._html((*path, "title"), f"<strong>{escape(string(title))}</strong>"),
+                    *children,
+                )
+            direction = props.get("direction", "row" if node.type == "Buttons" else "column")
+            widget.layout.flex_flow = f"{direction} nowrap"
+            self._set_children(widget, children)
+        elif node.type == "Button":
+            widget = self._button(path, props, form)
+        elif node.type in {"Input", "Select"}:
+            widget = self._input(path, node, form)
+        elif node.type == "Table":
+            widget = self._table(path, props.get("columns", []), form)
+        else:
+            value = escape(string(props.get("text", props.get("value", props.get("label")))))
+            if node.type == "Metric":
+                value = f"<strong>{value}</strong> {escape(string(props.get('label')))}"
+            elif props.get("variant") == "heading":
+                value = f"<strong>{value}</strong>"
+            if not value and not self.runtime.program.final:
+                widget = self._placeholder(path)
+            else:
+                widget = self._html(path, value)
+        widget._openui_component_id = node.component_id
+        return widget
+
+    def _button(self, path: _Path, props: Mapping[str, Any], form: str | None) -> widgets.Button:
+        widget = self._widget(path, widgets.Button)
+        label = string(props.get("label"))
+        widget.description = label or "…"
+        widget.button_style = "primary" if props.get("variant") == "primary" else ""
+        widget.disabled = not self.runtime.program.final
+        action = props.get("action", props.get("share"))
+        if action is None:
+            action = Action((ActionStep("ToAssistant", (label,)),))
+        self._clicks[widget] = _Click(action, form)
+        return widget
+
+    def _input(self, path: _Path, node: Element, form: str | None) -> widgets.Widget:
+        props = node.props
+        field = Field(
+            string(props.get("name")), node.type.lower(), props.get("value"), props.get("rules")
+        )
+        value = self.runtime.read_field(field, form=form)
+        if node.type == "Select":
+            widget = self._widget(path, widgets.Dropdown)
+            options = [(string(props.get("placeholder")) or "Select…", None)]
+            for item in props.get("items", []):
+                if isinstance(item, Element) and "value" in item.props:
+                    options.append((string(item.props.get("label")), item.props["value"]))
+            widget.options = options
+            widget.value = value if value in [option for _, option in options] else None
+        else:
+            widget = self._widget(path, widgets.Text)
+            widget.placeholder = string(props.get("placeholder"))
+            widget.value = string(value)
+        widget.description = field.name
+        self._controls[widget] = _Control(field, form)
+        return widget
+
+    def _table(self, path: _Path, columns: list[Any], form: str | None) -> widgets.Widget:
+        table = self._widget(path, widgets.GridBox)
+        columns = [col.props for col in columns if isinstance(col, Element)]
+        headers = [
+            self._html(
+                (*path, "head", index), f"<strong>{escape(string(col.get('label')))}</strong>"
+            )
+            for index, col in enumerate(columns)
+        ]
+        data = [col.get("data") if isinstance(col.get("data"), list) else [] for col in columns]
+        cells = []
+        for row in range(max(map(len, data), default=0)):
+            for index, column in enumerate(data):
+                cell = self._widget((*path, "cell", row, index), widgets.VBox)
+                value = column[row] if row < len(column) else None
+                self._set_children(cell, self._children((*path, "data", row, index), value, form))
+                cells.append(cell)
+        table.layout.grid_template_columns = f"repeat({max(1, len(columns))}, minmax(0, 1fr))"
+        self._set_children(table, (*headers, *cells))
+        return table
+
+    def _changed(self, change: dict[str, Any]) -> None:
+        control = self._controls.get(change["owner"])
+        if control is None or self._updating:
+            return
+        self.runtime.write_field(control.field, change["new"], form=control.form)
+        self._start_queries()
+
+    def _clicked(self, button: widgets.Button) -> None:
+        click = self._clicks.get(button)
+        if click is None or button.disabled:
+            return
+        fields = tuple(
+            control.field for control in self._controls.values() if control.form == click.form
+        )
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(self._dispatch(click, fields, wait=True))
+        else:
+            # Widget callbacks land on the kernel loop.
+            task = loop.create_task(self._dispatch(click, fields))
+            self._actions.add(task)
+            task.add_done_callback(self._actions.discard)
+
+    async def _dispatch(
+        self, click: _Click, fields: tuple[Field, ...], *, wait: bool = False
+    ) -> None:
+        self._start()
+        try:
+            await self.runtime.dispatch(click.action, form=click.form, fields=fields)
+            if wait:
+                await self.runtime.wait_idle()
+        finally:
+            self.runtime.render_view(self._draw)

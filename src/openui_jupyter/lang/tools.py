@@ -162,7 +162,12 @@ class ToolManager:
         )
 
     def refresh(self, force: str | None = None) -> None:
-        if self._loop is None or not self.program.final or not self._queries:
+        if (
+            self._loop is None
+            or self._loop.is_closed()
+            or not self.program.final
+            or not self._queries
+        ):
             return
         evaluator = self.evaluator()
         for name, query in self._queries.items():
@@ -193,7 +198,7 @@ class ToolManager:
         if not self.program.final:
             return False
         if name in self._queries:
-            if self._loop is None:
+            if self._loop is None or self._loop.is_closed():
                 self.start()
             self.refresh(force=name)
             self.publish()

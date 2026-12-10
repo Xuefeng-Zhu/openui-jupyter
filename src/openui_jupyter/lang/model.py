@@ -49,6 +49,13 @@ class Element:
 
 
 @dataclass(frozen=True)
+class Pending:
+    """A forward reference whose position a streaming host can reserve."""
+
+    name: str
+
+
+@dataclass(frozen=True)
 class Binding:
     """A bindable component prop. A renderer reads and writes its state key."""
 
