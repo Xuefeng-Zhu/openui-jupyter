@@ -15,7 +15,7 @@ from .evaluation import Context, Evaluator, Function
 from .model import Action, Binding, Deferred, Discard, Element, OpenUIError, Pending, Program
 from .parser import merge, parse
 from .schema import LibrarySpec
-from .syntax import Call, Kind, Literal, Ref
+from .syntax import Call, Kind, Literal, ParseDiagnostic, Ref
 from .tools import CallableTools, Tool, ToolManager, ToolProvider
 from .validation import validate_field
 from .values import MISSING
@@ -141,6 +141,11 @@ class Runtime:
         return deepcopy(self._state)
 
     @property
+    def diagnostics(self) -> tuple[ParseDiagnostic, ...]:
+        """Return source diagnostics for statements rejected by the parser."""
+        return self.program.diagnostics
+
+    @property
     def source(self) -> str:
         """Return the current program source, reconstructing it for parsed input."""
         if self._source is not None:
@@ -189,7 +194,12 @@ class Runtime:
 
     def apply_patch(self, patch: str) -> Frame:
         """Merge a complete model patch into the program, preserving user-entered state."""
-        return self.load(merge(self.source, patch, self.library))
+        diagnostics = parse(patch, self.library).diagnostics
+        source = merge(self.source, patch, self.library)
+        if diagnostics:
+            program = parse(source, self.library)
+            return self.load(replace(program, diagnostics=diagnostics))
+        return self.load(source)
 
     def start(self) -> Frame:
         """Enable tool execution on the running asyncio loop."""

@@ -60,6 +60,16 @@ An empty tuple signals full recovery. If a model stream is interrupted,
 `view.stream_status` becomes `"failed"`. Any partial answer stays visible with
 its actions and queries disabled.
 
+### Parser diagnostics
+
+Inspect `view.diagnostics`, `runtime.diagnostics`, or
+`openui_jupyter.lang.parse(source, spec).diagnostics` to find rejected statements.
+Each `ParseDiagnostic` has a one-based `line` and `column` in the original input,
+the rejected `statement` text, and a `reason`. After applying a patch, coordinates
+refer to the patch input. The parser can resume at a new statement after an
+unclosed bracket or unfinished conditional, so later valid content can render.
+An incomplete streaming tail may still become valid as more text arrives.
+
 ## Cell magic
 
 Load the extension in a notebook cell.

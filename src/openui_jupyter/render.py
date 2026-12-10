@@ -28,6 +28,7 @@ from .lang import (
     Kind,
     LibrarySpec,
     OpenUIError,
+    ParseDiagnostic,
     Runtime,
     StreamingParser,
 )
@@ -177,6 +178,11 @@ class Renderer(widgets.VBox):
     def library(self) -> LibrarySpec:
         """Return the active schema snapshot used for rendering and prompts."""
         return self.runtime.library
+
+    @property
+    def diagnostics(self) -> tuple[ParseDiagnostic, ...]:
+        """Return parse diagnostics for the current response."""
+        return self.runtime.diagnostics
 
     @property
     def state(self) -> dict[str, Any]:

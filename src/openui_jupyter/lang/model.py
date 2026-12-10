@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from .syntax import Expr, Statement
+from .syntax import Expr, ParseDiagnostic, Statement
 
 ErrorSource = Literal["parser", "runtime", "query", "mutation", "stream"]
 
@@ -113,3 +113,4 @@ class Program:
     query_dependencies: Mapping[str, frozenset[str]] = field(default_factory=dict)
     query_state_reads: Mapping[str, frozenset[str]] = field(default_factory=dict)
     cyclic_queries: frozenset[str] = frozenset()
+    diagnostics: tuple[ParseDiagnostic, ...] = ()

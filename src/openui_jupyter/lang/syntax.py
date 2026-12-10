@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 
 _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-_HEADER = re.compile(rf"\s*\$?{_NAME}\s*=(?!=)")
+_HEADER = re.compile(rf"[ \t]*\$?{_NAME}[ \t]*=(?!=)")
 _MARKER = re.compile(r"(?:^\]\]>openui:[a-z]+|\]\]>openui:content)(?:\?[^\r\n]*)?(?=\r?$)", re.M)
 _TOKEN = re.compile(rf"\r?\n|[$@]?{_NAME}|==|!=|>=|<=|&&|\|\||[=><+*/%!?:.,()[\]{{}}&|\-]")
 _NEXT_CHAR = re.compile(r"\s*(\S)")
@@ -18,8 +19,7 @@ _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", "'": "'"}
 _JSON_ESCAPES = {**_ESCAPES, '"': '"', "/": "/", "r": "\r", "b": "\b", "f": "\f"}
 
 
-def message_content(source: str, *, final: bool = True) -> str:
-    """Read the last content section, retaining fences and surrounding prose."""
+def _content_spans(source: str, *, final: bool) -> list[tuple[int, int]]:
     marker_prefix = "]]>openui:"
     if not final and not source.endswith("\n"):
         last_line = source.rsplit("\n", 1)[-1]
@@ -39,14 +39,14 @@ def message_content(source: str, *, final: bool = True) -> str:
             ):
                 source = source[:marker]
     start = 0
-    content = ""
+    spans: list[tuple[int, int]] = []
     include = True
     for marker in _MARKER.finditer(source):
         if include:
-            content += source[start : marker.start()]
+            spans.append((start, marker.start()))
         kind = marker[0].split(":", 1)[1].split("?", 1)[0]
         if kind == "content":
-            content = ""
+            spans.clear()
             include = True
         elif kind != "end":
             include = False
@@ -55,7 +55,14 @@ def message_content(source: str, *, final: bool = True) -> str:
             start += 2
         elif source[start : start + 1] == "\n":
             start += 1
-    return content + (source[start:] if include else "")
+    if include:
+        spans.append((start, len(source)))
+    return spans
+
+
+def message_content(source: str, *, final: bool = True) -> str:
+    """Read the last content section, retaining fences and surrounding prose."""
+    return "".join(source[start:end] for start, end in _content_spans(source, final=final))
 
 
 def _fence_quote(line: str, quote: str, allow: bool) -> str:
@@ -80,13 +87,13 @@ def _fence_quote(line: str, quote: str, allow: bool) -> str:
 
 
 def prepare(source: str, *, final: bool = True) -> str:
-    """Choose program fences or raw text, remove markers and strip comments."""
-    blocks: list[list[str]] = []
-    outside: list[str] = []
-    block: list[str] | None = None
+    """Mask framing and comments while retaining offsets into the response."""
+    blocks: list[list[tuple[int, str]]] = []
+    outside: list[tuple[int, str]] = []
+    block: list[tuple[int, str]] | None = None
     quote = ""
     skip = False
-    for line in message_content(source, final=final).splitlines(keepends=True):
+    for offset, line in _content_lines(source, final=final):
         stripped = line.lstrip(" \t")
         if not quote and stripped.startswith("```") and "```" not in stripped[3:]:
             if block is not None:
@@ -101,30 +108,48 @@ def prepare(source: str, *, final: bool = True) -> str:
             if not skip:
                 blocks.append(block)
                 if rest.strip():
-                    block.append(rest)
+                    block.append((offset + len(line) - len(rest), rest))
                     quote = _fence_quote(rest, "", True)
             continue
         if block is None:
-            outside.append(line)
+            outside.append((offset, line))
             quote = _fence_quote(line, quote, bool(_HEADER.match(line)))
         elif not skip:
-            block.append(line)
+            block.append((offset, line))
             quote = _fence_quote(line, quote, True)
 
-    def starts_program(lines: list[str]) -> bool:
-        for line in lines:
+    def starts_program(lines: list[tuple[int, str]]) -> bool:
+        for _, line in lines:
             stripped = line.strip()
             if stripped and not stripped.startswith(("//", "#")):
                 return bool(_HEADER.match(line))
         return False
 
+    fenced = [item for lines in blocks for item in lines]
     if any(starts_program(lines) for lines in blocks):
-        chosen = "\n".join("".join(lines) for lines in blocks)
-    elif any(_HEADER.match(line) for line in outside) or not blocks:
-        chosen = "".join(outside)
+        chosen = fenced
+    elif any(_HEADER.match(line) for _, line in outside) or not blocks:
+        chosen = outside
     else:
-        chosen = "\n".join("".join(lines) for lines in blocks) or "".join(outside)
-    return _strip_comments(chosen).lstrip()
+        chosen = fenced or outside
+    parts: list[str] = []
+    start = 0
+    for offset, line in chosen:
+        parts.extend((_blank(source[start:offset]), line))
+        start = offset + len(line)
+    # Omit trailing framing so it cannot become text in the provisional string.
+    return _strip_comments("".join(parts))
+
+
+def _content_lines(source: str, *, final: bool) -> Iterator[tuple[int, str]]:
+    for start, end in _content_spans(source, final=final):
+        for line in source[start:end].splitlines(keepends=True):
+            yield start, line
+            start += len(line)
+
+
+def _blank(text: str) -> str:
+    return re.sub(r"[^\r\n]", " ", text)
 
 
 def _strip_comments(source: str) -> str:
@@ -143,10 +168,10 @@ def _strip_comments(source: str) -> str:
             quote = char
         elif char == "#" or source.startswith("//", index):
             parts.append(source[start:index])
-            index = source.find("\n", index)
-            if index < 0:
-                return "".join(parts)
-            start = index
+            newline = source.find("\n", index)
+            end = len(source) if newline < 0 else newline
+            parts.append(_blank(source[index:end]))
+            index = start = end
         index += 1
     parts.append(source[start:])
     return "".join(parts)
@@ -315,6 +340,16 @@ class Statement:
     source: str
 
 
+@dataclass(frozen=True)
+class ParseDiagnostic:
+    """A rejected statement at a one-based position in the original response."""
+
+    line: int
+    column: int
+    statement: str
+    reason: str
+
+
 _PRECEDENCE = {
     **dict.fromkeys(["||"], 1),
     **dict.fromkeys(["&&"], 2),
@@ -353,7 +388,8 @@ class _Expressions:
 
     def take(self, kind: str | None = None) -> Token:
         if not self.peek() or (kind is not None and self.peek() != kind):
-            raise _SyntaxError
+            expectation = repr(kind) if kind is not None else "an expression"
+            raise _SyntaxError(f"Expected {expectation}")
         token = self.tokens[self.index]
         self.index += 1
         return token
@@ -421,23 +457,30 @@ class _Expressions:
                     return Call(name, args, kind == "function")
             if kind != "function":
                 return Ref(name)
-        raise _SyntaxError
+        if kind == "function":
+            raise _SyntaxError("Expected function arguments in parentheses")
+        raise _SyntaxError(f"Expected an expression, found {kind!r}")
 
 
-def _statement(
-    tokens: list[Token], source: str, end: int, unprefixed: frozenset[str]
-) -> Statement | None:
-    if len(tokens) < 3 or tokens[0].kind not in ("name", "state") or tokens[1].kind != "=":
-        return None
+def _statement(tokens: list[Token], source: str, end: int, unprefixed: frozenset[str]) -> Statement:
+    if len(tokens) < 2 or tokens[0].kind not in ("name", "state") or tokens[1].kind != "=":
+        raise _SyntaxError("Expected a statement of the form name = expression")
     name = str(tokens[0].value)
-    try:
-        value = _Expressions(tokens[2:], source, unprefixed).expression()
-    except _SyntaxError:
-        return None
+    expressions = _Expressions(tokens[2:], source, unprefixed)
+    value = expressions.expression()
+    if extra := expressions.peek():
+        raise _SyntaxError(f"Unexpected token {extra!r} after expression")
     kind = Kind.STATE if name.startswith("$") else Kind.VALUE
     if isinstance(value, Call) and not value.function and value.name in ("Query", "Mutation"):
         kind = Kind(value.name.lower())
     return Statement(name, kind, value, source[tokens[0].start : end].strip())
+
+
+@dataclass(frozen=True)
+class Rejection:
+    start: int
+    end: int
+    reason: str
 
 
 @dataclass
@@ -446,28 +489,55 @@ class Scan:
     tail: Statement | None
     consumed: int
     incomplete: bool
+    rejected: list[Rejection]
 
 
-def scan(source: str, unprefixed: frozenset[str] = frozenset()) -> Scan:
+def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool = True) -> Scan:
     """Parse stable lines and an implicitly closed tail of prepared source."""
     tokens, open_string = lex(source)
     statements: list[Statement] = []
+    rejected: list[Rejection] = []
     line: list[Token] = []
     brackets: list[str] = []
     branches: list[bool] = []
     consumed = 0
+
+    def finish(end: int, *, reason: str | None = None) -> Statement | None:
+        start = _NEXT_CHAR.match(source, consumed, end)
+        if start is None:
+            return None
+        if reason is None:
+            try:
+                return _statement(line, source, end, unprefixed)
+            except _SyntaxError as error:
+                reason = str(error)
+        rejected.append(Rejection(start.start(1), end, reason))
+        return None
+
     for token in tokens:
         kind = token.kind
         if kind == "\n":
-            if brackets or branches:
-                continue
-            following = re.match(r"\s*(.)", source[token.end :])
-            next_kind = following[1] if following else ""
-            if next_kind == "?":
-                continue
-            if not next_kind:
+            following = _NEXT_CHAR.match(source, token.end)
+            if following is None:
                 break
-            if statement := _statement(line, source, token.start, unprefixed):
+            if brackets or branches:
+                header = _HEADER.match(source, following.start(1))
+                if header is None or (not final and header.end() == len(source)):
+                    continue
+                # An indented state assignment can be a legacy expression.
+                if header[0].startswith("$") and source[following.start(1) - 1] in " \t":
+                    continue
+                reason = (
+                    f"Unclosed delimiter, expected {brackets[-1]!r}"
+                    if brackets
+                    else ("Unfinished conditional expression")
+                )
+                finish(token.start, reason=reason)
+                brackets.clear()
+                branches.clear()
+            elif following[1] == "?":
+                continue
+            elif statement := finish(token.start):
                 statements.append(statement)
             line = []
             consumed = token.end
@@ -490,4 +560,7 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset()) -> Scan:
 
     incomplete = bool(brackets or open_string)
     line.extend(Token(kind, kind, len(source), len(source)) for kind in reversed(brackets))
-    return Scan(statements, _statement(line, source, len(source), unprefixed), consumed, incomplete)
+    tail = finish(len(source))
+    if not final and rejected and rejected[-1].end == len(source):
+        rejected.pop()
+    return Scan(statements, tail, consumed, incomplete, rejected)

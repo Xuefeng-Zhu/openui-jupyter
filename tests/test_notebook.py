@@ -498,3 +498,21 @@ def test_chat_default_open_url_displays_only_http_links():
             chat.close()
 
     asyncio.run(run())
+
+
+def test_renderer_exposes_rejected_statements_from_response_and_patch():
+    view = Renderer()
+    try:
+        view.set_response('bad = (\nroot = TextContent("Valid")')
+        assert "Valid" in view.children[-1].value
+        diagnostic, = view.diagnostics
+        assert (diagnostic.line, diagnostic.statement) == (1, "bad = (")
+        view.apply_patch('\n  bad = true ?\nroot = TextContent("Patched")')
+        assert "Patched" in view.children[-1].value
+        assert [(d.line, d.column, d.statement) for d in view.diagnostics] == [
+            (2, 3, "bad = true ?"),
+        ]
+        view.set_response('root = TextContent("Fresh")')
+        assert view.diagnostics == ()
+    finally:
+        view.close()

@@ -266,3 +266,59 @@ def test_mutation_rejects_a_second_run_while_loading(library):
         await runtime.aclose()
 
     asyncio.run(scenario())
+
+
+def test_rejected_statements_recover_at_a_following_header(library):
+    src = (
+        "]]>openui:thought\r\nignore = ()\r\n]]>openui:content\r\n"
+        "Here's the UI\r\n```openui\r\n"
+        "  malformed line // keep the original text\r\n"
+        "  bad = [1,\r\n"
+        "    2\r\n"
+        "root = Stack([Text(s)])\r\n"
+        "broken = true ?\r\n"
+        's = "good"\r\n'
+        "  noValue =\r\n"
+        "```\r\n"
+    )
+    program = parse(src, library)
+    assert list(program.statements) == ["root", "s"]
+    assert [(d.line, d.column, d.statement, d.reason) for d in program.diagnostics] == [
+        (6, 3, "malformed line // keep the original text",
+         "Expected a statement of the form name = expression"),
+        (7, 3, "bad = [1,\r\n    2", "Unclosed delimiter, expected ']'"),
+        (10, 1, "broken = true ?", "Unfinished conditional expression"),
+        (12, 3, "noValue =", "Expected an expression"),
+    ]
+    runtime = Runtime(library)
+    assert runtime.load(src).root.props["children"][0].props["text"] == "good"
+    assert runtime.diagnostics == program.diagnostics
+
+
+def test_streaming_diagnostics_follow_fence_selection_and_batch(library):
+    stream = StreamingParser(library)
+    raw = 'bogus prose\nbad = [1,\nroot = Stack([Text("raw")])\n'
+    assert len(stream.push(raw).diagnostics) == 2
+    fenced = '```openui\nroot = Stack([t])\n  broken = 3 +\nt = Text("fenced")\n```'
+    for character in fenced:
+        stream.push(character)
+    final = stream.end()
+    assert final == parse(raw + fenced, library)
+    assert [(d.line, d.column, d.statement) for d in final.diagnostics] == [
+        (6, 3, "broken = 3 +"),
+    ]
+    assert stream.push('root = Stack([])', final=True).diagnostics == ()
+
+
+def test_multiline_quotes_brackets_and_ternaries_remain_valid(library):
+    program = parse(
+        'root = Stack([\nText("a\n'
+        'looksLikeAStatement = 7\nb"), t])\n'
+        't = false\n ?\n Text("no")\n :\n Text("yes")\n',
+        library,
+    )
+    assert program.diagnostics == ()
+    frame = Runtime(library).load(program)
+    assert [child.props["text"] for child in frame.root.props["children"]] == [
+        "a\nlooksLikeAStatement = 7\nb", "yes",
+    ]

@@ -6,7 +6,7 @@ from .parser import StreamingParser, merge, parse
 from .runtime import Field, Frame, Runtime
 from .schema import LibrarySpec
 from .serialize import serialize
-from .syntax import Kind, Statement, Token, lex
+from .syntax import Kind, ParseDiagnostic, Statement, Token, lex
 from .tools import CallableTools, ToolCallError, ToolProvider
 from .validation import validate_field
 
@@ -22,6 +22,7 @@ __all__ = [
     "Kind",
     "LibrarySpec",
     "OpenUIError",
+    "ParseDiagnostic",
     "Program",
     "Runtime",
     "Statement",

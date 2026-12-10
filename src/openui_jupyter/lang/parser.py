@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+from bisect import bisect_right
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
@@ -19,7 +21,9 @@ from .syntax import (
     Kind,
     Literal,
     Object,
+    ParseDiagnostic,
     Ref,
+    Rejection,
     Statement,
     Unary,
     prepare,
@@ -495,6 +499,7 @@ def _program(
     final: bool,
     incomplete: bool,
     has_text: bool,
+    diagnostics: tuple[ParseDiagnostic, ...],
 ) -> Program:
     entry = (
         "root"
@@ -559,6 +564,7 @@ def _program(
         query_deps,
         state_reads,
         frozenset(cyclic_queries),
+        diagnostics,
     )
 
 
@@ -576,6 +582,7 @@ class StreamingParser:
         self._source = ""
         self._prefix = ""
         self._statements: dict[str, Statement] = {}
+        self._rejected: list[Rejection] = []
         self._finished: Program | None = None
 
     def push(self, chunk: str, *, final: bool = False) -> Program:
@@ -583,6 +590,7 @@ class StreamingParser:
             self._finished = None
             self._source = self._prefix = ""
             self._statements.clear()
+            self._rejected.clear()
         self._source += chunk
         try:
             source = prepare(self._source, final=final)
@@ -593,10 +601,17 @@ class StreamingParser:
             if not source.startswith(self._prefix) or (offset and suffix.lstrip().startswith("?")):
                 self._prefix = ""
                 self._statements.clear()
+                self._rejected.clear()
                 offset, suffix = 0, source
-            frame = scan(suffix, self._unprefixed)
+            frame = scan(suffix, self._unprefixed, final=final)
             self._prefix = source[: offset + frame.consumed]
             self._statements.update((stmt.name, stmt) for stmt in frame.completed)
+            rejected = self._rejected.copy()
+            for entry in frame.rejected:
+                absolute = Rejection(entry.start + offset, entry.end + offset, entry.reason)
+                rejected.append(absolute)
+                if entry.end < frame.consumed:
+                    self._rejected.append(absolute)
             current = self._statements.copy()
             if frame.tail and (final or not frame.incomplete or frame.tail.name not in current):
                 current[frame.tail.name] = frame.tail
@@ -606,6 +621,7 @@ class StreamingParser:
                 final=final,
                 incomplete=frame.incomplete,
                 has_text=bool(source.strip()),
+                diagnostics=self._diagnostics(rejected),
             )
         except RecursionError:
             result = Program(
@@ -617,6 +633,24 @@ class StreamingParser:
         if final:
             self._finished = result
         return result
+
+    def _diagnostics(self, rejected: list[Rejection]) -> tuple[ParseDiagnostic, ...]:
+        if not rejected:
+            return ()
+        source = self._source
+        line_starts = [0, *(match.end() for match in re.finditer("\n", source))]
+        diagnostics = []
+        for entry in rejected:
+            line = bisect_right(line_starts, entry.start)
+            diagnostics.append(
+                ParseDiagnostic(
+                    line,
+                    entry.start - line_starts[line - 1] + 1,
+                    source[entry.start : entry.end].rstrip(),
+                    entry.reason,
+                )
+            )
+        return tuple(diagnostics)
 
     def end(self) -> Program:
         """Finalize an incomplete tail and return the batch-equivalent program."""
