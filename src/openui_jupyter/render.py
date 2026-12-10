@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import sys
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from html import escape
 from typing import Any, TypeVar
@@ -30,7 +30,7 @@ from .lang import (
     StreamingParser,
 )
 from .lang.evaluation import Function
-from .lang.model import Pending, Program
+from .lang.model import Program
 from .lang.runtime import Frame
 from .lang.values import string
 from .library import library_spec
@@ -90,7 +90,6 @@ class Renderer(widgets.VBox):
             tools=self._tools,
             on_event=self._notify_action,
             functions=functions,
-            keep_pending=True,
         )
         self._parser = StreamingParser(library)
         self._widgets: dict[_Path, widgets.Widget] = {}
@@ -290,6 +289,18 @@ class Renderer(widgets.VBox):
             path, '<span class="openui-pending" role="status" aria-label="Loading">…</span>'
         )
 
+    @staticmethod
+    def _child_paths(path: _Path, values: Iterable[Any]) -> Iterator[tuple[Any, _Path]]:
+        """Keep component models keyed to their identity even when siblings move."""
+        occurrences: Counter[tuple[str, str]] = Counter()
+        for index, value in enumerate(values):
+            if isinstance(value, Element):
+                key = (value.component_id, value.type)
+                yield value, (*path, *key, occurrences[key])
+                occurrences[key] += 1
+            elif value is not None:
+                yield value, (*path, index)
+
     def _cancel_dismissal(self, path: _Path) -> None:
         if timer := self._dismissals.pop(path, None):
             timer.cancel()
@@ -309,20 +320,16 @@ class Renderer(widgets.VBox):
         self._dismissals[path] = loop.call_later(3, dismiss)
 
     def _children(self, path: _Path, values: Any, form: str | None) -> tuple[widgets.Widget, ...]:
-        siblings: Counter[str] = Counter()
         result: list[widgets.Widget] = []
-        for index, value in enumerate(values if isinstance(values, (list, tuple)) else [values]):
+        for value, child_path in self._child_paths(
+            path, values if isinstance(values, (list, tuple)) else [values]
+        ):
             if isinstance(value, Element):
-                identity = value.component_id
-                child_path = (*path, identity, siblings[identity], value.type)
-                siblings[identity] += 1
                 result.append(self._element(value, child_path, form))
-            elif isinstance(value, Pending):
-                result.append(self._placeholder((*path, "pending", index)))
             elif isinstance(value, (list, tuple)):
-                result.extend(self._children((*path, "array", index), value, form))
-            elif value is not None:
-                result.append(self._html((*path, "value", index), escape(string(value))))
+                result.extend(self._children(child_path, value, form))
+            else:
+                result.append(self._html(child_path, escape(string(value))))
         return tuple(result)
 
     def _element(self, node: Element, path: _Path, form: str | None) -> widgets.Widget:
@@ -429,29 +436,31 @@ class Renderer(widgets.VBox):
     def _table(self, path: _Path, columns: list[Any], form: str | None) -> widgets.Widget:
         table = self._widget(path, widgets.GridBox)
         table.add_class("openui-table")
-        columns = [
-            col.props if isinstance(col, Element) else {}
-            for col in columns
-            if isinstance(col, (Element, Pending))
+        column_props = [
+            (col.props, key)
+            for col, key in self._child_paths((*path, "column"), columns)
+            if isinstance(col, Element)
         ]
         headers = [
-            self._html(
-                (*path, "head", index), f"<strong>{escape(string(col.get('label', '…')))}</strong>"
-            )
-            for index, col in enumerate(columns)
+            self._html((*key, "head"), f"<strong>{escape(string(col.get('label')))}</strong>")
+            for col, key in column_props
         ]
         for header in headers:
             header.add_class("openui-table-header")
-        data = [col.get("data") if isinstance(col.get("data"), list) else [] for col in columns]
+        data = [
+            (col["data"] if isinstance(col.get("data"), list) else [], key)
+            for col, key in column_props
+        ]
         cells = []
-        for row in range(max(map(len, data), default=0)):
-            for index, column in enumerate(data):
-                cell = self._widget((*path, "cell", row, index), widgets.VBox)
+        for row in range(max((len(column) for column, _ in data), default=0)):
+            for column, key in data:
+                cell_path = (*key, "cell", row)
+                cell = self._widget(cell_path, widgets.VBox)
                 cell.add_class("openui-table-cell")
                 value = column[row] if row < len(column) else None
-                self._set_children(cell, self._children((*path, "data", row, index), value, form))
+                self._set_children(cell, self._children((*cell_path, "data"), value, form))
                 cells.append(cell)
-        table.layout.grid_template_columns = f"repeat({max(1, len(columns))}, minmax(0, 1fr))"
+        table.layout.grid_template_columns = f"repeat({max(1, len(headers))}, minmax(0, 1fr))"
         self._set_children(table, (*headers, *cells))
         return table
 

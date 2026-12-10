@@ -14,7 +14,6 @@ from markdown_it import MarkdownIt
 
 from ._icons import icon_svg
 from .lang import Action, ActionStep, Binding, Element
-from .lang.model import Pending
 from .lang.values import string
 
 if TYPE_CHECKING:
@@ -107,15 +106,14 @@ def _panels(
     )
     pages = []
     titles = []
-    for index, item in enumerate(props.get("children" if kind == "Carousel" else "items", ())):
+    items = props.get("children" if kind == "Carousel" else "items", ())
+    for index, (item, item_path) in enumerate(view._child_paths((*path, "page"), items)):
         if isinstance(item, Element):
-            item_path = (*path, "panel", item.component_id, string(item.props.get("value")), index)
             children = view._children((*item_path, "content"), item.props.get("content"), form)
             title = string(item.props.get("trigger")) or f"Page {index + 1}"
         else:
-            item_path = (*path, "slide", index)
             children = view._children((*item_path, "content"), item, form)
-            title = "…" if isinstance(item, Pending) else f"Page {index + 1}"
+            title = f"Page {index + 1}"
         pages.append(_stack(view, item_path, children))
         titles.append(title)
     with panel.hold_sync():
@@ -136,11 +134,9 @@ def _list(
     form: str | None,
 ) -> widgets.Widget:
     items = []
-    for index, item in enumerate(node.props.get("items", ())):
-        item_path = (*path, "item", index)
-        if isinstance(item, Pending):
-            items.append(view._placeholder(item_path))
-            continue
+    for index, (item, item_path) in enumerate(
+        view._child_paths((*path, "item"), node.props.get("items", ()))
+    ):
         if not isinstance(item, Element):
             continue
         props = item.props
@@ -228,8 +224,9 @@ def _cards(
         return widget
 
     cards = []
-    for index, item in enumerate(props.get("items", ())):
-        part = (*path, "card", index)
+    for index, (item, part) in enumerate(
+        view._child_paths((*path, "card"), props.get("items", ()))
+    ):
         content = view._children((*part, "content"), item, form)
         if isinstance(item, Element) and (action := props.get("action")):
             button = view._button(
@@ -423,7 +420,4 @@ def render_component(
             if item is not None
         )
         return view._html(path, f"<dl>{markup}</dl>")
-    markup = _visual(node)
-    if not markup and not view.runtime.program.final:
-        return view._placeholder(path)
-    return view._html(path, markup)
+    return view._html(path, _visual(node))

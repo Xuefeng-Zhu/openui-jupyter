@@ -141,6 +141,63 @@ remote = OptionCard("remote", "Remote", "Elsewhere", Icon("globe"))"""
         view.close()
 
 
+def test_streaming_omits_unresolved_array_children_and_keeps_existing_models():
+    view = Renderer()
+    pending = 'class="openui-pending"'
+    try:
+        view.push("root = dashboard\n")
+        assert any(pending in item.value for item in descendants(view, widgets.HTML))
+
+        view.push(
+            'dashboard = Stack([later, ready, table])\n'
+            'ready = Button("Ready")\n'
+            'table = Table([column, Col("Second", [2])])\n'
+        )
+        stack = view.children[-1]
+        ready, table = stack.children
+        assert isinstance(ready, widgets.Button)
+        header, cell = table.children
+        assert "Second" in header.value
+        assert all(pending not in item.value for item in descendants(view, widgets.HTML))
+
+        view.push('later = Button("First")\ncolumn = Col("First", [1])\n')
+        view.end()
+        first, retained, _ = stack.children
+        assert first.description == "First"
+        assert retained is ready
+        assert table.children[1] is header
+        assert table.children[3] is cell
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize(
+    ("panel", "item"), [(widgets.Tab, "TabItem"), (widgets.Accordion, "AccordionItem")]
+)
+def test_prepended_page_preserves_models_and_selection(panel, item):
+    view = Renderer()
+    try:
+        kind = "Tabs" if panel is widgets.Tab else "Accordion"
+        view.push(
+            f'root = {kind}([first, page, page])\n'
+            f'page = {item}("page", "Existing", [TextContent("Content")])\n'
+        )
+        navigation = next(descendants(view, panel))
+        first_occurrence, second_occurrence = navigation.children
+        assert first_occurrence.model_id != second_occurrence.model_id
+        navigation.selected_index = 1
+
+        view.push(f'first = {item}("first", "Prepended", [TextContent("First")])\n')
+        view.end()
+        assert next(descendants(view, panel)) is navigation
+        assert navigation.children[1:] == (first_occurrence, second_occurrence)
+        assert navigation.titles == ("Prepended", "Existing", "Existing")
+        assert navigation.selected_index == 2
+        assert navigation.children[navigation.selected_index] is second_occurrence
+    finally:
+        view.close()
+
+
 def test_streaming_bar_chart_opens_with_scales(monkeypatch):
     bqplot = pytest.importorskip("bqplot")
     original_open = bqplot.Bars.open

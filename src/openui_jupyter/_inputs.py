@@ -12,7 +12,6 @@ import ipywidgets as widgets
 
 from ._icons import icon_svg
 from .lang import Element, Field
-from .lang.model import Pending
 from .lang.values import string
 
 if TYPE_CHECKING:
@@ -92,11 +91,11 @@ def _icon_selection(
     view: Renderer, path: _Path, props: Mapping[str, Any], value: Any, label: str
 ) -> tuple[widgets.VBox, list[tuple[widgets.ToggleButton, bool]], Callable[[], Any]] | None:
     options = [
-        (item.props, icon_svg(item.props.get("icon", item.props.get("topContent"))))
-        for item in props.get("items", ())
+        (item.props, option_path, icon_svg(item.props.get("icon", item.props.get("topContent"))))
+        for item, option_path in view._child_paths((*path, "option"), props.get("items", ()))
         if isinstance(item, Element) and "value" in item.props
     ]
-    if not any(svg for _, svg in options):
+    if not any(svg for _, _, svg in options):
         return None
 
     multiple = props.get("type") == "multiple"
@@ -104,10 +103,9 @@ def _icon_selection(
     controls = []
     enabled = []
     children = []
-    for index, (option, svg) in enumerate(options):
+    for option, option_path, svg in options:
         key = option["value"]
         disabled = bool(option.get("disabled"))
-        option_path = (*path, "option", index)
         button = view._widget((*option_path, "button"), widgets.ToggleButton)
         button.description = string(option.get("label", option.get("title")))
         button.tooltip = string(option.get("subtitle"))
@@ -203,13 +201,11 @@ def render_input(
         group = view._widget(path, widgets.VBox)
         children = []
         items = {}
-        for index, item in enumerate(props.get("items", ())):
-            if isinstance(item, Pending):
-                children.append(view._placeholder((*path, "pending", index)))
+        for item, option_path in view._child_paths((*path, "option"), props.get("items", ())):
             if not isinstance(item, Element):
                 continue
             name = string(item.props.get("name"))
-            checkbox = view._widget((*path, "option", item.component_id, name), widgets.Checkbox)
+            checkbox = view._widget(option_path, widgets.Checkbox)
             checkbox.description = string(item.props.get("label")) or name
             checkbox.tooltip = string(item.props.get("description"))
             checkbox.indent = False
