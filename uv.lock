@@ -1290,12 +1290,16 @@ dependencies = [
 [package.optional-dependencies]
 charts = [
     { name = "bqplot" },
+    { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "ipython", version = "9.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "ipywidgets" },
     { name = "markdown-it-py" },
     { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "matplotlib", version = "3.11.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
 ]
 render = [
+    { name = "ipython", version = "8.39.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "ipython", version = "9.19.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "ipywidgets" },
     { name = "markdown-it-py" },
     { name = "matplotlib", version = "3.10.9", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -1313,6 +1317,7 @@ dev = [
 requires-dist = [
     { name = "bqplot", marker = "extra == 'charts'", specifier = ">=0.12" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "ipython", marker = "extra == 'render'", specifier = ">=8" },
     { name = "ipywidgets", marker = "extra == 'render'", specifier = ">=8" },
     { name = "markdown-it-py", marker = "extra == 'render'", specifier = ">=3" },
     { name = "matplotlib", marker = "extra == 'render'", specifier = ">=3.7" },
