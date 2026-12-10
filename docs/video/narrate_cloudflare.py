@@ -38,7 +38,7 @@ def seconds(stamp: str) -> float:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--account", default=os.environ.get("CLOUDFLARE_ACCOUNT_ID", "62694a02d05e9f529bba1664135adc2f"))
+    parser.add_argument("--account", default=os.environ.get("CLOUDFLARE_ACCOUNT_ID"))
     parser.add_argument("--model", default="@cf/deepgram/aura-2-en")
     parser.add_argument("--speaker", default="apollo")
     parser.add_argument("--video", type=Path, default=HERE / "openui-jupyter-demo.mp4")
