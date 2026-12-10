@@ -1,0 +1,270 @@
+<style>
+html:has(body[data-demo]) { font-size: 17px; }
+body[data-demo] {
+  --video-ink: #f6f0e6;
+  --video-muted: #b7c2c4;
+  --video-accent: #ffc18b;
+  --video-line: #42535a;
+  --video-sans: "DejaVu Sans", sans-serif;
+  --video-mono: "DejaVu Sans Mono", monospace;
+  --jp-code-font-size: 21px;
+  --jp-code-line-height: 1.55;
+  --jp-ui-font-size1: 20px;
+  --jp-content-font-size1: 21px;
+  --jp-widgets-font-size: 21px;
+  --jp-widgets-inline-height: 42px;
+  background: #14262d;
+}
+#video-stage, #video-stage * { box-sizing: border-box; }
+#video-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 100000;
+  pointer-events: none;
+  color: var(--video-ink);
+  font-family: var(--video-sans);
+}
+.video-workspace::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse at 96% 10%, #2b4849, transparent 64%), #14262d;
+  clip-path: polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0,
+    554px 123px, 554px 929px, 1848px 929px, 1848px 123px, 554px 123px, 0 0);
+}
+#video-stage [data-scene] { display: none; }
+body[data-demo="preroll"] #video-stage { background: #000; }
+body[data-demo="title"] #video-stage .video-title,
+body[data-demo="end"] #video-stage .video-end,
+body[data-demo="coverage"] #video-stage .video-coverage,
+body[data-demo="stream"] #video-stage .video-workspace,
+body[data-demo="form"] #video-stage .video-workspace,
+body[data-demo="query"] #video-stage .video-workspace,
+body[data-demo="chat"] #video-stage .video-workspace { display: block; }
+.video-slate {
+  position: absolute;
+  inset: 0;
+  padding: 86px 106px;
+  background:
+    radial-gradient(ellipse at 90% 20%, #2b4849 0, transparent 64%),
+    linear-gradient(132deg, #14262d 20%, #1c3239);
+}
+.video-kicker {
+  color: var(--video-accent);
+  font: 23px/1.25 var(--video-mono);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+}
+.video-slate h1 {
+  font: 700 124px/1.03 var(--video-sans);
+  letter-spacing: -.085em;
+  margin: 0;
+}
+.video-title .video-lead, .video-end .video-lead {
+  position: absolute;
+  left: 106px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.video-lead p { font: 36px/1.35 var(--video-sans); margin: 34px 0 0; }
+.video-lead h1, .video-lead p { position: relative; z-index: 1; }
+.video-glyph {
+  position: absolute;
+  right: 68px;
+  top: 50%;
+  transform: translateY(-53%);
+  color: #fbc298;
+  font: 400 398px/.9 var(--video-mono);
+  letter-spacing: -.09em;
+  opacity: .86;
+}
+.video-bottom-line {
+  position: absolute;
+  bottom: 94px;
+  left: 106px;
+  right: 106px;
+  border-top: 2px solid var(--video-line);
+}
+.video-coverage h1 { font-size: 91px; margin-top: 92px; }
+.video-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin: 85px 0 0;
+  border-block: 2px solid var(--video-line);
+}
+.video-stats div { padding: 46px 24px 46px 32px; border-left: 2px solid var(--video-line); }
+.video-stats div:first-child { border-left: 0; padding-left: 0; }
+.video-stats strong { display: block; font: 75px/1 var(--video-mono); color: var(--video-accent); }
+.video-stats span { display: block; font-size: 25px; margin-top: 20px; }
+.video-install {
+  display: inline-block;
+  margin: 65px 0 0;
+  border: 1px solid #557073;
+  background: #102128;
+  padding: 22px 28px;
+  border-radius: 11px;
+  color: var(--video-ink);
+  font: 29px var(--video-mono);
+}
+.video-install b { color: var(--video-accent); font-weight: 400; }
+.video-cursor {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 28px;
+  height: 33px;
+  filter: drop-shadow(0 1px 3px #14262d88);
+}
+.video-cursor::before, .video-cursor::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: white;
+  clip-path: polygon(0 0, 100% 57%, 54% 65%, 30% 100%);
+}
+.video-cursor::after { inset: 3px 4px 4px 3px; background: #223d42; }
+.video-cursor[hidden] { display: none; }
+.video-rail { position: absolute; left: 74px; top: 75px; width: 438px; }
+.video-rail .video-kicker { white-space: nowrap; }
+.video-section {
+  margin-top: 182px;
+  padding-top: 30px;
+  border-top: 2px solid var(--video-line);
+}
+.video-section h1 { font-size: 69px; line-height: 1.02; letter-spacing: -.065em; margin: 0; white-space: pre-line; }
+.video-section p {
+  max-width: 410px;
+  font-size: 29px;
+  line-height: 1.5;
+  color: var(--video-muted);
+  margin: 30px 0 0;
+}
+.video-section code { color: var(--video-accent); font-family: var(--video-mono); font-size: .88em; }
+.video-caption {
+  position: absolute;
+  left: 554px;
+  bottom: 58px;
+  height: 69px;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  border-left: 4px solid var(--video-accent);
+  background: #213840;
+  border-radius: 0 8px 8px 0;
+  padding: 0 25px;
+  font-size: 27px;
+  font-weight: 700;
+}
+.video-file {
+  position: absolute;
+  left: 554px;
+  top: 65px;
+  right: 72px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  border-radius: 16px 16px 0 0;
+  background: #e3e8e3;
+  color: #213840;
+  padding: 0 26px;
+  font: 20px var(--video-mono);
+}
+.video-file b { color: #864211; }
+body[data-demo] #jp-main-dock-panel {
+  position: fixed !important;
+  top: var(--video-panel-top, 123px) !important;
+  left: var(--video-panel-left, 554px) !important;
+  width: 1294px !important;
+  height: 806px !important;
+  overflow: hidden;
+  border-radius: 0 0 16px 16px;
+  background: #fbfbf6;
+}
+body[data-demo] #jp-main-dock-panel .jp-NotebookPanel {
+  top: 0 !important;
+  left: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+body[data-demo] #jp-top-panel,
+body[data-demo] #jp-menu-panel,
+body[data-demo] #jp-left-stack,
+body[data-demo] #jp-right-stack,
+body[data-demo] .jp-SideBar,
+body[data-demo] #jp-down, body[data-demo] #jp-bottom-panel,
+body[data-demo] #jp-main-dock-panel > .lm-TabBar,
+body[data-demo] .jp-NotebookPanel-toolbar,
+body[data-demo] .jp-Notification { visibility: hidden; }
+body[data-demo] .jp-Cell [role="toolbar"] { display: none !important; }
+body[data-demo] .jp-NotebookPanel-notebook {
+  --jp-notebook-padding: 28px;
+  --jp-cell-prompt-width: 67px;
+  --jp-layout-color0: #fbfbf6;
+  --jp-layout-color1: #fff;
+  --jp-cell-editor-background: #edf1ec;
+  --jp-cell-editor-border-color: #dce4dc;
+  --jp-brand-color1: #20675e;
+  --jp-border-color2: #d6dfd6;
+  background: #fbfbf6;
+}
+body[data-demo] .jp-Notebook .jp-Cell { padding-block: 14px; }
+body[data-demo] .jp-Notebook .jp-Cell .jp-InputArea-editor { border-radius: 7px; }
+body[data-demo] .jp-Notebook .jp-Cell .jp-InputArea { margin-bottom: 11px; }
+body[data-demo] .jp-Notebook .jp-OutputArea-output pre { font-size: 21px; line-height: 1.5; }
+body[data-demo] .jp-Notebook .jp-OutputArea-output { font-size: 22px; }
+body[data-demo] .jp-Notebook .jp-OutputArea-output .widget-label,
+body[data-demo] .jp-Notebook .jp-OutputArea-output .widget-text input,
+body[data-demo] .jp-Notebook .jp-OutputArea-output .widget-dropdown select { font-size: 21px; }
+body[data-demo] .jp-Notebook .jp-OutputArea-output .widget-text,
+body[data-demo] .jp-Notebook .jp-OutputArea-output .widget-dropdown { min-width: 380px; }
+body[data-demo] .jp-Notebook .jp-OutputArea-output .bqplot .axis text { font-size: 15px; }
+body[data-demo] .jp-Notebook .jp-InputPrompt,
+body[data-demo] .jp-Notebook .jp-OutputPrompt { font-size: 17px; }
+body[data-demo="stream"] .jp-Notebook .jp-Cell:not(.video-stream),
+body[data-demo="form"] .jp-Notebook .jp-Cell:not(.video-form),
+body[data-demo="query"] .jp-Notebook .jp-Cell:not(.video-query),
+body[data-demo="chat"] .jp-Notebook .jp-Cell:not(.video-chat) { display: none !important; }
+</style>
+
+<div id="video-stage">
+  <section class="video-slate video-title" data-scene>
+    <div class="video-kicker">Burn The Chat &nbsp;/&nbsp; Renderer track</div>
+    <div class="video-glyph" aria-hidden="true">[&nbsp;]</div>
+    <div class="video-lead">
+      <h1>openui-jupyter</h1>
+      <p>OpenUI Lang rendered as native Jupyter widgets</p>
+    </div>
+    <div class="video-bottom-line"></div>
+  </section>
+  <section class="video-workspace" data-scene>
+    <div class="video-rail">
+      <div class="video-kicker">openui-jupyter</div>
+      <div class="video-section"><h1></h1><p></p></div>
+    </div>
+    <div class="video-file"><b>JupyterLab</b> demo-video.ipynb</div>
+    <div class="video-caption"></div>
+    <div class="video-cursor" hidden></div>
+  </section>
+  <section class="video-slate video-coverage" data-scene>
+    <div class="video-kicker">OpenUI Lang 1.0</div>
+    <h1>Renderer coverage</h1>
+    <div class="video-stats">
+      <div><strong>84</strong><span>Components</span></div>
+      <div><strong>59/59</strong><span>Level-1 conformance</span></div>
+      <div><strong>12/12</strong><span>Level-2 interactions</span></div>
+      <div><strong>105</strong><span>Tests passing</span></div>
+    </div>
+    <code class="video-install"><b>$</b> pip install "openui-jupyter[render,charts]"</code>
+    <div class="video-bottom-line"></div>
+  </section>
+  <section class="video-slate video-end" data-scene>
+    <div class="video-kicker">Burn The Chat &nbsp;/&nbsp; Renderer track</div>
+    <div class="video-glyph" aria-hidden="true">[&nbsp;]</div>
+    <div class="video-lead">
+      <h1>openui-jupyter</h1>
+      <p>Generative UI in your Python notebook.</p>
+    </div>
+    <div class="video-bottom-line"></div>
+  </section>
+</div>
