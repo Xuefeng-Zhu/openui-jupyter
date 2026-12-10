@@ -6,7 +6,7 @@ import json
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +18,11 @@ ACTIONS = frozenset("Set Reset Run ToAssistant OpenUrl".split())
 RESERVED = BUILTINS | ACTIONS | {"Action", "Query", "Mutation", "true", "false", "null"}
 _IDENTIFIER = re.compile(r"[A-Z][A-Za-z0-9_]*\Z")
 _BINDING = re.compile(r"\b([A-Za-z_][\w]*)\??\s*:\s*\$binding<")
+
+
+def validate_name(name: str) -> None:
+    if name in RESERVED or not _IDENTIFIER.fullmatch(name):
+        raise ValueError(f"Invalid or reserved library name: {name}")
 
 
 @dataclass(frozen=True)
@@ -36,17 +41,28 @@ class Signature:
     params: tuple[Parameter, ...]
     returns: Schema | None = None
     bindable: frozenset[str] = frozenset()
+    text: str = ""
+    description: str = ""
+    group: str = ""
 
     @classmethod
     def from_schema(
-        cls, schema: Schema, *, returns: Schema | None = None, signature: str = ""
+        cls,
+        schema: Schema,
+        *,
+        returns: Schema | None = None,
+        signature: str = "",
+        description: str = "",
+        group: str = "",
     ) -> Signature:
         required = set(schema.get("required", ()))
         params = tuple(
             Parameter(name, prop, name in required and "default" not in prop)
             for name, prop in schema.get("properties", {}).items()
         )
-        return cls(params, returns, frozenset(_BINDING.findall(signature)))
+        return cls(
+            params, returns, frozenset(_BINDING.findall(signature)), signature, description, group
+        )
 
     def hint(self, name: str) -> str:
         args = ", ".join(p.name + ("*" if p.required else "") for p in self.params)
@@ -64,6 +80,8 @@ class LibrarySpec:
     root: str | None = None
     id: str | None = None
     version: str | None = None
+    component_groups: tuple[Schema, ...] = ()
+    prompt_options: Schema = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | Path) -> LibrarySpec:
@@ -81,31 +99,57 @@ class LibrarySpec:
         schema = spec["schema"]
         definitions = schema.get("$defs", {})
         metadata = spec.get("components", {})
+        groups = tuple(spec.get("componentGroups", ()))
+        group_names = {name: group["name"] for group in groups for name in group["components"]}
         components = {}
         for name, prop in schema.get("properties", {}).items():
             definition = definitions.get(ref_name(prop), definitions.get(name, prop))
+            item = metadata.get(name, {})
             components[name] = Signature.from_schema(
-                definition, signature=metadata.get(name, {}).get("signature", "")
+                definition,
+                signature=item.get("signature", ""),
+                description=item.get("description", ""),
+                group=group_names.get(name, ""),
             )
         functions = {
-            name: Signature.from_schema(item["params"], returns=item.get("returns"))
+            name: Signature.from_schema(
+                item["params"],
+                returns=item.get("returns"),
+                signature=spec.get("functions", {}).get(name, {}).get("signature", ""),
+                description=spec.get("functions", {})
+                .get(name, {})
+                .get("description", item.get("description", "")),
+            )
             for name, item in schema.get("functions", {}).items()
         }
         actions = {
-            name: Signature.from_schema(item["params"])
+            name: Signature.from_schema(
+                item["params"],
+                signature=spec.get("actions", {}).get(name, {}).get("signature", ""),
+                description=spec.get("actions", {})
+                .get(name, {})
+                .get("description", item.get("description", "")),
+            )
             for name, item in schema.get("actions", {}).items()
         }
         all_names = [*components, *functions, *actions]
         if len(set(all_names)) != len(all_names):
             raise ValueError("Component, function and action names must be distinct")
         for name in all_names:
-            if name in RESERVED or not _IDENTIFIER.fullmatch(name):
-                raise ValueError(f"Invalid or reserved library name: {name}")
+            validate_name(name)
         root = spec.get("root")
         if root is not None and root not in components:
             raise ValueError(f"The library root {root!r} is not a component")
         return cls(
-            components, functions, actions, definitions, root, spec.get("id"), spec.get("version")
+            components,
+            functions,
+            actions,
+            definitions,
+            root,
+            spec.get("id"),
+            spec.get("version"),
+            groups,
+            spec.get("promptOptions", {}),
         )
 
     def slot(self, schema: Schema) -> str | None:

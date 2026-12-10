@@ -1,8 +1,8 @@
 """OpenUI Lang for Jupyter."""
 
-from .library import library_spec, prompt
+from .library import Library, library_spec, prompt
 
-__all__ = ["library_spec", "prompt"]
+__all__ = ["Library", "library_spec", "prompt"]
 
 
 def load_ipython_extension(ipython):

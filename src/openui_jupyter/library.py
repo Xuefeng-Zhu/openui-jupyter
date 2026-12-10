@@ -3,13 +3,25 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
+from dataclasses import replace
 from functools import lru_cache
 from importlib.resources import files
-from typing import Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from .lang import LibrarySpec
+from .lang.evaluation import Function
+from .lang.schema import Schema, Signature, ref_name, validate_name
+
+if TYPE_CHECKING:
+    from ipywidgets import Widget
+
+    from .render import ComponentContext
+
+ComponentFactory = Callable[["ComponentContext", Mapping[str, Any]], "Widget"]
+_Factory = TypeVar("_Factory", bound=ComponentFactory)
+_Function = TypeVar("_Function", bound=Function)
 
 
 @lru_cache(maxsize=1)
@@ -23,6 +35,119 @@ def library_spec() -> LibrarySpec:
     return LibrarySpec.from_dict(deepcopy(_data()))
 
 
+class Library:
+    """Register OpenUI schemas alongside Python widgets and functions.
+
+    By default a library starts with the bundled components. Pass a LibrarySpec
+    to use a different base. Register extensions before creating a Renderer.
+    """
+
+    def __init__(self, base: LibrarySpec | None = None):
+        self._base = base if base is not None else library_spec()
+        self._components: dict[str, Signature] = dict(self._base.components)
+        self._functions: dict[str, Signature] = dict(self._base.functions)
+        self._actions: dict[str, Signature] = dict(self._base.actions)
+        self._factories: dict[str, ComponentFactory] = {}
+        self._callbacks: dict[str, Function] = {}
+
+    @property
+    def spec(self) -> LibrarySpec:
+        """Snapshot the schemas for parsing, evaluation and prompt generation."""
+        return replace(
+            self._base,
+            components=dict(self._components),
+            functions=dict(self._functions),
+            actions=dict(self._actions),
+        )
+
+    @property
+    def factories(self) -> Mapping[str, ComponentFactory]:
+        """Snapshot the registered widget factories."""
+        return dict(self._factories)
+
+    @property
+    def functions(self) -> Mapping[str, Function]:
+        """Snapshot the registered function implementations."""
+        return dict(self._callbacks)
+
+    def _register(self, name: str, target: dict[str, Signature], signature: Signature) -> None:
+        validate_name(name)
+        if name in target or any(
+            name in entries
+            for entries in (self._components, self._functions, self._actions)
+            if entries is not target
+        ):
+            raise ValueError(f"Library name is already registered: {name}")
+        target[name] = signature
+
+    def component(
+        self,
+        name: str,
+        *,
+        params: Schema,
+        signature: str = "",
+        description: str = "",
+        group: str = "Other",
+    ) -> Callable[[_Factory], _Factory]:
+        """Decorate a native widget factory. Parameter schema order defines argument order."""
+        schema = Signature.from_schema(
+            deepcopy(dict(params)),
+            signature=signature,
+            description=description,
+            group=group,
+        )
+
+        def register(factory: _Factory) -> _Factory:
+            self._register(name, self._components, schema)
+            self._factories[name] = factory
+            return factory
+
+        return register
+
+    def function(
+        self,
+        name: str,
+        *,
+        params: Schema,
+        returns: Schema | None = None,
+        signature: str = "",
+        description: str = "",
+    ) -> Callable[[_Function], _Function]:
+        """Decorate a synchronous @function that accepts a dict of named arguments."""
+        schema = Signature.from_schema(
+            deepcopy(dict(params)),
+            returns=deepcopy(dict(returns)) if returns is not None else None,
+            signature=signature,
+            description=description,
+        )
+
+        def register(callback: _Function) -> _Function:
+            self._register(name, self._functions, schema)
+            self._callbacks[name] = callback
+            return callback
+
+        return register
+
+    def action(
+        self,
+        name: str,
+        *,
+        params: Schema,
+        signature: str = "",
+        description: str = "",
+    ) -> None:
+        """Declare an action that dispatches a named event to the notebook host."""
+        self._register(
+            name,
+            self._actions,
+            Signature.from_schema(
+                deepcopy(dict(params)),
+                signature=signature,
+                description=description,
+            ),
+        )
+
+
 def _signature(metadata: Mapping[str, str], prefix: str = "") -> str:
     line = prefix + metadata["signature"]
     if description := metadata.get("description"):
@@ -30,9 +155,37 @@ def _signature(metadata: Mapping[str, str], prefix: str = "") -> str:
     return line
 
 
-def _component_signatures(spec: Mapping[str, Any]) -> str:
-    components = spec["components"]
-    remaining = dict(components)
+def _display_signature(name: str, signature: Signature, prefix: str = "") -> str:
+    if signature.text:
+        label = signature.text
+    else:
+        params = ", ".join(
+            f"{param.name}{'' if param.required else '?'}: "
+            + (
+                f"$binding<{_schema_type(param.schema)}>"
+                if param.name in signature.bindable
+                else _schema_type(param.schema)
+            )
+            for param in signature.params
+        )
+        label = f"{name}({params})"
+        if signature.returns is not None:
+            label += f" → {_schema_type(signature.returns)}"
+    return _signature({"signature": label, "description": signature.description}, prefix)
+
+
+def _component_signatures(spec: LibrarySpec) -> str:
+    groups = {group["name"]: [] for group in spec.component_groups}
+    notes = {group["name"]: group.get("notes", ()) for group in spec.component_groups}
+    names = dict(spec.components)
+    for group in spec.component_groups:
+        for name in group["components"]:
+            if signature := names.pop(name, None):
+                groups[group["name"]].append(_display_signature(name, signature))
+    for name, signature in names.items():
+        groups.setdefault(signature.group or "Other", []).append(
+            _display_signature(name, signature)
+        )
     lines = [
         "## Component Signatures",
         "",
@@ -40,19 +193,17 @@ def _component_signatures(spec: Mapping[str, Any]) -> str:
         "Props marked `$binding<type>` accept a `$variable` for two-way binding.",
         "Props marked `ActionExpression` accept one action step or an Action([...]) plan.",
     ]
-    for group in spec["componentGroups"]:
-        lines.extend(("", "### " + group["name"]))
-        for name in group["components"]:
-            if metadata := remaining.pop(name, None):
-                lines.append(_signature(metadata))
-        lines.extend(group.get("notes", ()))
-    if remaining:
-        lines.extend(("", "### Other"))
-        lines.extend(_signature(item) for item in remaining.values())
+    for name, signatures in groups.items():
+        if signatures:
+            lines.extend(("", "### " + name, *signatures, *notes.get(name, ())))
     return "\n".join(lines)
 
 
 def _schema_type(schema: Mapping[str, Any]) -> str:
+    if name := ref_name(schema):
+        return name
+    if choices := schema.get("anyOf", schema.get("oneOf")):
+        return " | ".join(map(_schema_type, choices))
     if "enum" in schema:
         return " | ".join(json.dumps(value, ensure_ascii=False) for value in schema["enum"])
     if schema.get("type") == "object":
@@ -109,6 +260,7 @@ def _tool_signatures(tools: Sequence[str | Mapping[str, Any]]) -> str:
 
 def prompt(
     *,
+    library: Library | LibrarySpec | None = None,
     tools: Sequence[str | Mapping[str, Any]] = (),
     tool_calls: bool | None = None,
     bindings: bool = True,
@@ -119,15 +271,16 @@ def prompt(
     examples: Sequence[str] | None = None,
     additional_rules: Sequence[str] = (),
 ) -> str:
-    """Build an OpenUI system prompt from the bundled signatures and upstream examples.
+    """Build an OpenUI system prompt from the active library.
 
     Tools may be names or descriptors containing name, description, inputSchema
     and outputSchema. Query and Mutation instructions are enabled when tools
     are supplied, unless tool_calls is set explicitly.
     """
-    spec = _data()
-    root = spec["root"]
-    options = spec["promptOptions"]
+    spec = library.spec if isinstance(library, Library) else library or library_spec()
+    root = spec.root or "Component"
+    options = spec.prompt_options
+    bundled = _data()
     tool_calls = bool(tools) if tool_calls is None else tool_calls
     if preamble is None:
         preamble = (
@@ -155,11 +308,21 @@ def prompt(
         )
     sections.append(_component_signatures(spec))
     if builtin_functions:
-        functions = "\n".join(_signature(item, "@") for item in spec["builtinFunctions"].values())
+        functions = "\n".join(
+            _signature(item, "@") for item in bundled["builtinFunctions"].values()
+        )
         sections.append(
             "## Built-in Functions\n\n"
             + functions
             + '\n\nInline the @Each template. Example: `@Each(rows, "item", TextContent(item.title))`.'
+        )
+    if spec.functions:
+        sections.append(
+            "## Library Functions\n\n"
+            + "\n".join(
+                _display_signature(name, signature, "@")
+                for name, signature in spec.functions.items()
+            )
         )
 
     if tool_calls:
@@ -174,9 +337,12 @@ def prompt(
 - Use the declared tools for reads and writes.""")
     actions = [
         _signature(item, "- @")
-        for name, item in spec["builtinActions"].items()
+        for name, item in bundled["builtinActions"].items()
         if (name != "Run" or tool_calls) and (name not in {"Set", "Reset"} or bindings)
     ]
+    actions.extend(
+        _display_signature(name, signature, "- @") for name, signature in spec.actions.items()
+    )
     sections.append(
         '## Action — Button Behavior\n\nPass `@ToAssistant("Show details")` or a plan such as '
         '`Action([@Set($open, true), @ToAssistant("Show details")])`. Steps execute in order. '
@@ -189,10 +355,14 @@ def prompt(
 
 - Start with root and its main layout. Define its child references progressively in visual order.
 - Keep large arrays, form controls and chart series in their own statements so they can appear incrementally.
-- Form takes a Buttons reference as its second argument and FormControl references as its third.
 - Check that every reference resolves, and keep names stable when updating an existing UI.""")
+    if "Form" in spec.components:
+        sections[-1] += (
+            "\n- Form takes a Buttons reference as its second argument and "
+            "FormControl references as its third."
+        )
     if examples is None:
-        examples = options["examples"]
+        examples = options.get("examples", ())
         if tool_calls:
             examples = [*examples, *options.get("toolExamples", ())]
     if examples:
@@ -207,6 +377,9 @@ def prompt(
             "## Inline Mode\n\nPut each OpenUI program in its own `openui` fenced block. "
             "Place prose outside the block."
         )
-    rules = "\n".join(f"- {rule}" for rule in (*options["additionalRules"], *additional_rules))
-    sections.append("## Library Guidelines\n\n" + rules)
+    rules = "\n".join(
+        f"- {rule}" for rule in (*options.get("additionalRules", ()), *additional_rules)
+    )
+    if rules:
+        sections.append("## Library Guidelines\n\n" + rules)
     return "\n\n".join(sections)

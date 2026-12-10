@@ -16,6 +16,7 @@ import ipywidgets as widgets
 
 from .lang import LibrarySpec
 from .lang.syntax import message_content
+from .library import Library
 from .llm import LLM, CompletionError, Message
 from .render import Renderer
 from .tools import NotebookTools, Tools
@@ -37,7 +38,7 @@ class Chat(widgets.VBox):
         tools: Tools | None = None,
         dataframes: bool = False,
         namespace: Mapping[str, Any] | None = None,
-        library: LibrarySpec | None = None,
+        library: Library | LibrarySpec | None = None,
         on_action: Callable[[dict[str, Any]], Any] | None = None,
     ):
         self._llm = (

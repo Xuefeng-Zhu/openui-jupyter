@@ -135,6 +135,48 @@ event dictionary as `Renderer.on_action`, including `params` and `formState`.
 Use `Chat(library=spec, on_action=callback)` when the program uses actions declared
 in a custom `LibrarySpec`. Buttons with `@ToAssistant` still continue the chat.
 
+## Custom components
+
+Start with `Library()` to add native widgets, Python functions, and actions to
+the bundled library. A component's `params` is a JSON Schema object. Its
+`properties` order determines positional arguments. Pass a readable
+`signature` to describe binding props with `$binding<type>`.
+
+```python
+import ipywidgets as widgets
+from openui_jupyter import Library, prompt
+from openui_jupyter.render import ComponentContext, Renderer
+
+library = Library()
+
+@library.component(
+    "Progress", description="Completion percentage.", group="Notebook",
+    params={"type": "object", "properties": {"percent": {"type": "number"}},
+            "required": ["percent"]},
+)
+def progress(ctx: ComponentContext, props) -> widgets.IntProgress:
+    bar = ctx.widget(widgets.IntProgress, min=0, max=100)
+    bar.value = int(props["percent"])
+    return bar
+
+view = Renderer(library)
+view.set_response("root = Progress(65)")
+display(view)
+```
+
+Factories run on each render. Get reusable widget models with `ctx.widget()`
+and use distinct keys for multiple widgets. Render a child slot with
+`ctx.children("slot_name")`, dereference a bound prop with `ctx.read(prop)`,
+and register a value widget for two-way updates with `ctx.bind(widget, binding)`.
+Use `ctx.on_click(button, action)` for a button created with `ctx.widget()`.
+
+`prompt(library=library)`, `LLM.render(view, ...)`, and `Chat(library=library)`
+include the registered signatures in their system prompt. `Library.function()`
+registers a synchronous callback that takes named arguments as a dict.
+`Library.action()` declares an event for the renderer or Chat `on_action`
+callback. The [offline custom component notebook](examples/custom_component.ipynb)
+shows a custom widget, an `@function`, and a custom action in one raw program.
+
 ## Python tools and form state
 
 Pass a callable, a list of callables, or a name-to-callable mapping as `tools=`

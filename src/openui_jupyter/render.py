@@ -35,7 +35,7 @@ from .lang.evaluation import Function
 from .lang.model import Program
 from .lang.runtime import Frame
 from .lang.values import string
-from .library import library_spec
+from .library import Library, library_spec
 from .tools import NotebookTools, Tools
 
 _Path = tuple[str | int, ...]
@@ -59,6 +59,57 @@ class _Click:
     before: Callable[[], None] | None = None
 
 
+class ComponentContext:
+    """Services for one component factory invocation."""
+
+    def __init__(self, view: Renderer, node: Element, path: _Path, form: str | None):
+        self._view = view
+        self._node = node
+        self._path = path
+        self._form = form
+        self._managed: set[widgets.Widget] = set()
+
+    @property
+    def final(self) -> bool:
+        """Whether this response has finished streaming."""
+        return self._view.runtime.program.final
+
+    def widget(self, cls: type[_Widget], *, key: str = "main", **initial: Any) -> _Widget:
+        """Get a stable widget model. Initial traits apply only when it is created."""
+        widget = self._view._widget((*self._path, "factory", key), cls, **initial)
+        self._managed.add(widget)
+        return widget
+
+    def children(self, slot: str) -> tuple[widgets.Widget, ...]:
+        """Render a named child slot in the current form and omit pending children."""
+        children = self._view._children(
+            (*self._path, "factory-slot", slot), self._node.props.get(slot), self._form
+        )
+        self._managed.update(children)
+        return children
+
+    def read(self, value: Any) -> Any:
+        """Return a prop value, dereferencing state bindings."""
+        return self._view.runtime.read(value)
+
+    def bind(
+        self, widget: widgets.ValueWidget, binding: Binding, *, name: str | None = None,
+    ) -> None:
+        """Write edits on a widget from widget() back to state after streaming."""
+        if self.final:
+            field = Field(name or binding.name.removeprefix("$"), self._node.type, binding)
+            self._view._bind(widget, field, self._form, lambda: widget.value)
+
+    def on_click(self, button: widgets.Button, action: Any, *, validate: bool = False) -> None:
+        """Wire a button from widget() to an action and disable it while streaming."""
+        button.disabled = not self.final
+        self._view._clicks[button] = _Click(action, self._form, validate)
+
+    def dispatch(self, action: Any, *, validate: bool = False) -> None:
+        """Dispatch an action from a custom widget event after streaming."""
+        self._view._queue_action(_Click(action, self._form, validate))
+
+
 class Renderer(widgets.VBox):
     """Display OpenUI in a notebook and update it with responses or patches.
 
@@ -68,7 +119,7 @@ class Renderer(widgets.VBox):
 
     def __init__(
         self,
-        library: LibrarySpec | None = None,
+        library: Library | LibrarySpec | None = None,
         *,
         tools: Tools | None = None,
         dataframes: bool = False,
@@ -80,6 +131,10 @@ class Renderer(widgets.VBox):
         super().__init__()
         self.add_class("openui-renderer")
         self.layout.width = "100%"
+        self._factories = library.factories if isinstance(library, Library) else {}
+        if isinstance(library, Library):
+            functions = {**library.functions, **(functions or {})}
+            library = library.spec
         library = library if library is not None else library_spec()
         self._tools = (
             tools
@@ -117,6 +172,11 @@ class Renderer(widgets.VBox):
         self._status_message.add_class("openui-field-error")
         self._retries: dict[str, widgets.Button] = {}
         self._unsubscribe = self.runtime.subscribe(self._render)
+
+    @property
+    def library(self) -> LibrarySpec:
+        """Return the active schema snapshot used for rendering and prompts."""
+        return self.runtime.library
 
     @property
     def state(self) -> dict[str, Any]:
@@ -468,7 +528,17 @@ class Renderer(widgets.VBox):
 
     def _element(self, node: Element, path: _Path, form: str | None) -> widgets.Widget:
         props = node.props
-        if node.type in {"Stack", "Card", "Form", "Buttons"}:
+        if factory := self._factories.get(node.type):
+            context = ComponentContext(self, node, path, form)
+            widget = factory(context, props)
+            factory_path = (*path, "factory-output")
+            if widget not in context._managed:
+                previous = self._widgets.get(factory_path)
+                if previous is not None and previous is not widget:
+                    self._dispose(previous)
+                self._widgets[factory_path] = widget
+                self._seen.add(factory_path)
+        elif node.type in {"Stack", "Card", "Form", "Buttons"}:
             widget = self._widget(path, widgets.Box)
             widget.add_class("openui-box")
             for gap in _GAPS:
@@ -608,6 +678,11 @@ class Renderer(widgets.VBox):
     def _clicked(self, button: widgets.Button) -> None:
         click = self._clicks.get(button)
         if click is None or button.disabled:
+            return
+        self._queue_action(click)
+
+    def _queue_action(self, click: _Click) -> None:
+        if self._updating or not self.runtime.program.final:
             return
         fields = tuple(
             {

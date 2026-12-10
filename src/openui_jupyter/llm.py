@@ -138,7 +138,7 @@ class LLM:
     ) -> str:
         """Push each delta into a visible Renderer and return the assembled response."""
         if system_prompt is None:
-            system_prompt = prompt(tools=view.tool_descriptions)
+            system_prompt = prompt(library=view.library, tools=view.tool_descriptions)
         parts: list[str] = []
         try:
             async with aclosing(self.stream(messages, system_prompt=system_prompt)) as deltas:
@@ -160,7 +160,7 @@ class LLM:
             f"Current OpenUI program:\n\n```openui\n{source}\n```\n\n"
             f"Requested edit:\n{instruction}"
         )
-        system = prompt(tools=view.tool_descriptions, edit_mode=True)
+        system = prompt(library=view.library, tools=view.tool_descriptions, edit_mode=True)
         parts: list[str] = []
         try:
             async with aclosing(self.stream(messages, system_prompt=system)) as deltas:
