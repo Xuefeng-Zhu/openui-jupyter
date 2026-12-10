@@ -16,10 +16,15 @@ classifiers = [
     "Framework :: Jupyter",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
     "Topic :: Scientific/Engineering :: Visualization",
 ]
 
 [project.urls]
+Repository = "https://github.com/Xuefeng-Zhu/openui-jupyter"
+Issues = "https://github.com/Xuefeng-Zhu/openui-jupyter/issues"
 "OpenUI language specification" = "https://github.com/thesysdev/openui/blob/1e48099628c80956c88a495553ab64945b6db6cb/spec/language.md"
 
 [project.optional-dependencies]

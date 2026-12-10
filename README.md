@@ -1,5 +1,9 @@
 # OpenUI Jupyter
 
+[![CI](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/openui-jupyter)](https://pypi.org/project/openui-jupyter/)
+[![Python 3.10, 3.11 and 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](#install)
+
 **AI answers in your notebook as real widgets wired to your Python.** Stream OpenUI Lang
 into native Jupyter controls, query a pandas DataFrame from a dropdown, or submit a form
 back to a Python function. With `Chat`, buttons can ask the model follow-up questions
