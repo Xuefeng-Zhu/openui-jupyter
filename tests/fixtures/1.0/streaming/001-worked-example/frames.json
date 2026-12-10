@@ -1,0 +1,6 @@
+[
+  {"root": {"type": "Stack", "props": {"children": []}}},
+  {"root": {"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "Tickets", "variant": "heading"}}, {"type": "Stack", "props": {"children": []}}]}}, "incomplete": true},
+  {"root": {"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "Tickets", "variant": "heading"}}, {"type": "Stack", "props": {"children": [{"type": "Metric", "props": {"label": "Open", "value": 0}}]}}]}}},
+  {"root": {"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "Tickets", "variant": "heading"}}, {"type": "Stack", "props": {"children": [{"type": "Metric", "props": {"label": "Open", "value": 0}}, {"type": "Metric", "props": {"label": "Closed", "value": 8}}]}}]}}}
+]

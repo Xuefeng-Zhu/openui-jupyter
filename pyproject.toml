@@ -44,6 +44,7 @@ include = ["/src", "/tests", "/examples", "/LICENSE", "/README.md", "/pyproject.
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["browser: optional offline JupyterLab tests with Playwright Chromium"]
 
 [tool.ruff]
 target-version = "py310"

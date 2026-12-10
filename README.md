@@ -246,15 +246,30 @@ cells keep those cells interactive.
 ## Conformance
 
 The fixture suite targets OpenUI Lang 1.0. Level 1 covers syntax, evaluation,
-streaming equivalence, edits, round trips, and validation. Level 2 replays the
-specified clicks and input changes through both the headless runtime and the
-ipywidgets renderer.
+intermediate streaming frames, final streaming equivalence, edits, round trips,
+and validation. Level 2 replays clicks and input changes through both the
+headless runtime and the ipywidgets renderer and checks tool calls in order.
 
 | Suite | Passing |
 | --- | ---: |
 | Level 1 program fixtures | 59 / 59 |
 | Level 2 headless interaction fixtures | 12 / 12 |
 | Level 2 native ipywidgets interaction fixtures | 12 / 12 |
+
+The optional browser test uses a local JupyterLab server and Playwright Chromium.
+It replays a response without model access and checks text growth, late siblings,
+widget identity, focus during text updates, query results, and form keyboard
+order. JupyterLab can drop keyboard focus when a new sibling is prepended.
+Pytest skips the replay when JupyterLab, Playwright, or Chromium is unavailable.
+
+```bash
+python -m pip install jupyterlab ipykernel playwright
+python -m playwright install chromium
+python -m pytest -q -m browser tests
+```
+
+On Linux, use `python -m playwright install --with-deps chromium` if Chromium
+needs system libraries.
 
 ## Component coverage
 
@@ -270,7 +285,7 @@ follow-up components from the upstream chat library.
 | `Image`, `ImageBlock`, `ImageGallery` | Images in `HTML` widgets |
 | `ImageText`, `ImageTextLarge` | Images and text in `HTML` widgets |
 | `CodeBlock`, `Separator` | Preformatted code and rules in `HTML` widgets |
-| `Table`, `Col` | `GridBox` with text cells and action buttons. `Col` supplies column data and labels. |
+| `Table`, `Col` | HTML tables for read-only values, `GridBox` for widget cells |
 | `EditableTable` | `GridBox` with text, number, date and dropdown editors and a save button |
 | `BarChart`, `HorizontalBarChart`, `SingleStackedBarChart` | bqplot bars or Matplotlib in an `Output` widget |
 | `LineChart`, `AreaChart` | bqplot lines or filled lines, with a Matplotlib fallback |

@@ -1,0 +1,5 @@
+[
+  {"root": null},
+  {"root": {"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "a"}}]}}},
+  {"root": {"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "a"}}]}}}
+]

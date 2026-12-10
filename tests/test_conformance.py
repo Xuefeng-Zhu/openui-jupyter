@@ -74,9 +74,14 @@ def test_level_one(case, library):
     expected = json_file(case / "expected.json")
     if (case / "chunks.json").exists():
         chunks = json_file(case / "chunks.json")
+        checkpoints = case / "frames.json"
+        frames = json_file(checkpoints) if checkpoints.exists() else [None] * len(chunks)
         stream = lang.StreamingParser(library)
-        for chunk in chunks:
-            stream.push(chunk)
+        runtime = lang.Runtime(library, functions=functions())
+        for index, (chunk, checkpoint) in enumerate(zip(chunks, frames, strict=True), 1):
+            actual = runtime.load(stream.push(chunk)).summary()
+            if checkpoint is not None:
+                assert {key: actual[key] for key in checkpoint} == checkpoint, f"chunk {index}"
         streamed = stream.end()
         batch = lang.parse("".join(chunks), library)
         assert streamed == batch
@@ -100,12 +105,7 @@ def test_level_two(case, library):
     fixture = json_file(case / "interactions.json")
     program = lang.parse(read(case / "input.oui"), library)
     result = lang.replay(program, library, fixture["interactions"], functions=functions())
-    calls = [
-        call
-        for i, call in enumerate(result.tool_calls)
-        if not i or call != result.tool_calls[i - 1]
-    ]
-    check_interactions(fixture["expected"], result.events, result.state, calls)
+    check_interactions(fixture["expected"], result.events, result.state, result.tool_calls)
 
 
 def check_interactions(expected, events, state, calls):
@@ -114,8 +114,7 @@ def check_interactions(expected, events, state, calls):
         assert {key: actual.get(key) for key in fields} == fields
     for key, value in expected.get("state", {}).items():
         assert state[key] == value
-    if "toolCalls" in expected:
-        assert calls == expected["toolCalls"]
+    assert calls == expected.get("toolCalls", [])
 
 
 def native_widget(root, name, widget_type):

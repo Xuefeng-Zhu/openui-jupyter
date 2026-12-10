@@ -1,0 +1,5 @@
+[
+  {"root": {"type": "Stack", "props": {"children": []}}, "state": {"$n": 0}},
+  {"unresolved": ["s"]},
+  {"root": {"type": "Stack", "props": {"children": [{"type": "Text", "props": {"text": "none"}}]}}}
+]
