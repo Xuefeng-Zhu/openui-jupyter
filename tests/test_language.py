@@ -222,3 +222,47 @@ def test_whitespace_or_partial_comment_does_not_freeze_a_ternary_boundary(librar
         stream.push(source[:offset])
         stream.push(source[offset:])
         assert stream.end() == parse(source, library), offset
+
+
+def test_parser_reports_static_no_root_and_runtime_reports_computed_no_root(library):
+    static = parse("root = 1", library)
+    assert [(error.source, error.code) for error in static.errors] == [("parser", "no-root")]
+    computed = parse('root = $show ? Stack([]) : null', library)
+    assert computed.errors == ()
+    runtime = Runtime(library)
+    assert [(error.source, error.code) for error in runtime.load(computed).errors] == [
+        ("runtime", "no-root")
+    ]
+    frame = runtime.set_state("$show", True)
+    assert frame.root.type == "Stack"
+    assert not frame.errors
+
+
+def test_mutation_rejects_a_second_run_while_loading(library):
+    async def scenario():
+        started, finish = asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def save(args):
+            calls.append(args)
+            started.set()
+            await finish.wait()
+            return "done"
+
+        runtime = Runtime(library, tools={"save": save})
+        runtime.load(
+            'root = Stack([Button("save", @Run(task)), Text(task.status)])\n'
+            'task = Mutation("save", {name: "one"})'
+        )
+        action = runtime.frame.root.props["children"][0].props["action"]
+        first = asyncio.create_task(runtime.dispatch(action))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        assert runtime.frame.root.props["children"][1].props["text"] == "loading"
+        assert not await runtime.dispatch(action)
+        finish.set()
+        assert await first
+        assert runtime.frame.root.props["children"][1].props["text"] == "success"
+        assert calls == [{"name": "one"}]
+        await runtime.aclose()
+
+    asyncio.run(scenario())
