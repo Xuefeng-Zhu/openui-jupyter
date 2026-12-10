@@ -7,9 +7,9 @@ import inspect
 import math
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
-from typing import Any
+from typing import Any, TypeVar
 
 from .evaluation import Context, Evaluator, Function
 from .model import Action, Binding, Deferred, Discard, Element, OpenUIError, Program
@@ -19,6 +19,8 @@ from .syntax import Call, Kind, Literal, Ref
 from .tools import CallableTools, Tool, ToolManager, ToolProvider
 from .validation import validate_field
 from .values import MISSING
+
+_View = TypeVar("_View")
 
 
 def _summary(value: Any, deferred: Callable[[Deferred], Any]) -> Any:
@@ -110,6 +112,8 @@ class Runtime:
         self._on_event = on_event
         self._event_tasks: set[asyncio.Future[Any]] = set()
         self._event_errors: tuple[OpenUIError, ...] = ()
+        self._render_error: OpenUIError | None = None
+        self._last_view: Any = None
         self._forms = deepcopy(dict(form_state or {}))
         self.field_errors: dict[str | None, dict[str, str]] = {}
         self._listeners: list[Callable[[Frame], None]] = []
@@ -144,6 +148,7 @@ class Runtime:
         else:
             self._source = None
         if self.program.final and not program.final:
+            self._render_error = None
             self._publish_errors(())
         self.program = program
         self._tools.load(program)
@@ -174,7 +179,7 @@ class Runtime:
         source = self._source
         if source is None:
             source = "\n".join(statement.source for statement in self.program.statements.values())
-        return self.load(merge(source, patch))
+        return self.load(merge(source, patch, self.library))
 
     def start(self) -> Frame:
         """Enable tool execution on the running asyncio loop."""
@@ -188,14 +193,36 @@ class Runtime:
     async def aclose(self) -> None:
         """Stop tool tasks and timers and cancel pending asynchronous event handlers."""
         await self._tools.close()
-        for task in tuple(self._event_tasks):
+        tasks = self._event_tasks - {asyncio.current_task()}
+        for task in tasks:
             task.cancel()
-        if self._event_tasks:
-            await asyncio.gather(*tuple(self._event_tasks), return_exceptions=True)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     def query_status(self, name: str) -> dict[str, Any]:
         """Return host-only loading, refetching, and error metadata for a query."""
         return self._tools.query_status(name)
+
+    def render_view(self, renderer: Callable[[Frame], _View]) -> _View | None:
+        """Render using a host adapter, preserving its last good view on failure."""
+        frame = self.frame
+        if frame is None:
+            return None
+        previous_error = self._render_error
+        try:
+            self._last_view = renderer(frame)
+        except Exception as error:
+            self._render_error = OpenUIError("runtime", "render-error", str(error))
+        else:
+            self._render_error = None
+        if self.frame is frame and previous_error != self._render_error:
+            errors = tuple(error for error in frame.errors if error != previous_error)
+            if self._render_error is not None:
+                errors += (self._render_error,)
+            self.frame = replace(frame, errors=errors)
+            if frame.program.final:
+                self._publish_errors(errors)
+        return self._last_view
 
     def set_state(self, name: str, value: Any) -> Frame:
         """Write a state key and immediately update the evaluated tree."""
@@ -289,11 +316,13 @@ class Runtime:
         errors.extend(evaluator.errors)
         errors.extend(self._tools.errors())
         errors.extend(self._event_errors)
-        snapshot = tuple(dict.fromkeys(errors))
+        if self._render_error is not None:
+            errors.append(self._render_error)
+        snapshot = tuple(errors)
         self.frame = Frame(program, root, evaluator.state, snapshot, evaluator.deferred)
-        self._publish_errors(snapshot if program.final else ())
         for listener in tuple(self._listeners):
             listener(self.frame)
+        self._publish_errors(self.frame.errors if self.frame.program.final else ())
         return self.frame
 
     def write_field(self, field: Field, value: Any, *, form: str | None = None) -> Frame:

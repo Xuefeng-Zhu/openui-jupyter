@@ -153,3 +153,72 @@ def test_edits_keep_written_state_and_last_good_query_data_on_error(library):
         await runtime.aclose()
 
     asyncio.run(scenario())
+
+
+def test_render_adapter_keeps_last_good_view_and_signals_recovery(library):
+    errors = []
+    runtime = Runtime(library, on_errors=errors.append)
+    runtime.load("root = Stack([])")
+    assert runtime.render_view(lambda frame: frame.root.type) == "Stack"
+
+    def broken(_frame):
+        raise ValueError("could not display")
+
+    assert runtime.render_view(broken) == "Stack"
+    assert runtime.render_view(broken) == "Stack"
+    assert [[error.code for error in group] for group in errors] == [["render-error"]]
+    assert runtime.render_view(lambda frame: frame.root.type) == "Stack"
+    assert errors[-1] == ()
+
+
+def test_failed_function_is_null_inside_computed_array(library):
+    def upper(_args):
+        raise ValueError("function failed")
+
+    runtime = Runtime(library, functions={"Upper": upper})
+    frame = runtime.load('root = Stack([Metric("Count", @Count([@Upper("x")]))])')
+    assert frame.root.props["children"][0].props["value"] == 1
+    assert [error.code for error in frame.errors] == ["runtime-error"]
+
+
+def test_bare_custom_function_is_a_reference(library):
+    frame = Runtime(library).load('root = Stack([Text(Upper("ignored"))])\nUpper = "reference"')
+    assert frame.root.props["children"][0].props["text"] == "reference"
+    assert not frame.errors
+
+
+def test_nested_literal_schema_argument_errors_are_reported_at_parse_time():
+    from openui_jupyter.lang import LibrarySpec
+
+    library = LibrarySpec.from_dict(
+        {
+            "schema": {
+                "properties": {"Page": {"$ref": "#/$defs/Page"}},
+                "$defs": {
+                    "Page": {
+                        "properties": {
+                            "data": {
+                                "type": "object",
+                                "properties": {"label": {"type": "string"}},
+                                "required": ["label"],
+                            }
+                        }
+                    }
+                },
+            },
+        }
+    )
+    program = parse("root = Page({label: 10})", library)
+    assert [(error.source, error.code, error.path) for error in program.errors] == [
+        ("parser", "type-mismatch", "/data/label")
+    ]
+    assert Runtime(library).load(program).root.props == {}
+
+
+def test_whitespace_or_partial_comment_does_not_freeze_a_ternary_boundary(library):
+    source = 'root = true\n  // comment\n  ? Stack([])\n  : Card("alternate")\n'
+    for offset in range(len(source) + 1):
+        stream = StreamingParser(library)
+        stream.push(source[:offset])
+        stream.push(source[offset:])
+        assert stream.end() == parse(source, library), offset

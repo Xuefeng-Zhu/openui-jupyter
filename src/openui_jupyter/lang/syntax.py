@@ -10,7 +10,7 @@ _NAME = r"[A-Za-z_][A-Za-z0-9_]*"
 _HEADER = re.compile(rf"\s*\$?{_NAME}\s*=(?!=)")
 _MARKER = re.compile(r"(?:^\]\]>openui:[a-z]+|\]\]>openui:content)(?:\?[^\r\n]*)?(?=\r?$)", re.M)
 _TOKEN = re.compile(rf"\r?\n|[$@]?{_NAME}|==|!=|>=|<=|&&|\|\||[=><+*/%!?:.,()[\]{{}}&|\-]")
-_NEXT_CHAR = re.compile(r"\s*(.)")
+_NEXT_CHAR = re.compile(r"\s*(\S)")
 _NUMBER = re.compile(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]*)?")
 _CLOSE = {"(": ")", "[": "]", "{": "}"}
 _VALUES = {"name", "state", "literal", "number", ")", "]"}
@@ -341,10 +341,11 @@ def _key(token: Token, source: str) -> str:
 
 
 class _Expressions:
-    def __init__(self, tokens: list[Token], source: str):
+    def __init__(self, tokens: list[Token], source: str, unprefixed: frozenset[str]):
         self.tokens = [token for token in tokens if token.kind != "\n"]
         self.source = source
         self.index = 0
+        self.unprefixed = unprefixed
 
     def peek(self) -> str:
         return self.tokens[self.index].kind if self.index < len(self.tokens) else ""
@@ -415,42 +416,21 @@ class _Expressions:
                 return Assign(name, self.expression())
             if self.accept("("):
                 args = self.sequence(")")
-                if kind == "function" or (name[0].isupper() and name not in _UNPREFIXED):
+                if kind == "function" or (name[0].isupper() and name not in self.unprefixed):
                     return Call(name, args, kind == "function")
             if kind != "function":
                 return Ref(name)
         raise _SyntaxError
 
 
-_UNPREFIXED = {
-    "Count",
-    "First",
-    "Last",
-    "Sum",
-    "Avg",
-    "Min",
-    "Max",
-    "Filter",
-    "Sort",
-    "Round",
-    "Abs",
-    "Floor",
-    "Ceil",
-    "Each",
-    "Set",
-    "Reset",
-    "Run",
-    "OpenUrl",
-    "ToAssistant",
-}
-
-
-def _statement(tokens: list[Token], source: str, end: int) -> Statement | None:
+def _statement(
+    tokens: list[Token], source: str, end: int, unprefixed: frozenset[str]
+) -> Statement | None:
     if len(tokens) < 3 or tokens[0].kind not in ("name", "state") or tokens[1].kind != "=":
         return None
     name = str(tokens[0].value)
     try:
-        value = _Expressions(tokens[2:], source).expression()
+        value = _Expressions(tokens[2:], source, unprefixed).expression()
     except _SyntaxError:
         return None
     kind = Kind.STATE if name.startswith("$") else Kind.VALUE
@@ -467,7 +447,7 @@ class Scan:
     incomplete: bool
 
 
-def scan(source: str) -> Scan:
+def scan(source: str, unprefixed: frozenset[str] = frozenset()) -> Scan:
     """Parse stable lines and an implicitly closed tail of prepared source."""
     tokens, open_string = lex(source)
     statements: list[Statement] = []
@@ -486,7 +466,7 @@ def scan(source: str) -> Scan:
                 continue
             if not next_kind:
                 break
-            if statement := _statement(line, source, token.start):
+            if statement := _statement(line, source, token.start, unprefixed):
                 statements.append(statement)
             line = []
             consumed = token.end
@@ -509,4 +489,4 @@ def scan(source: str) -> Scan:
 
     incomplete = bool(brackets or open_string)
     line.extend(Token(kind, kind, len(source), len(source)) for kind in reversed(brackets))
-    return Scan(statements, _statement(line, source, len(source)), consumed, incomplete)
+    return Scan(statements, _statement(line, source, len(source), unprefixed), consumed, incomplete)

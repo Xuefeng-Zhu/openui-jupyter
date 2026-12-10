@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -163,7 +164,8 @@ class Evaluator:
                 for index, item in enumerate(value)
             ]
             filtered = [item for item, _ in recovered if item is not MISSING]
-            if value_matches(filtered, schema, self.library, final=self.final):
+            array_schema = {**schema, "items": {}}
+            if value_matches(filtered, array_schema, self.library, final=self.final):
                 return filtered, any(bad for _, bad in recovered)
         elif value_matches(value, schema, self.library, final=self.final):
             return value, False
@@ -256,7 +258,16 @@ class Evaluator:
             if function is None:
                 self.error(ctx, f"No implementation registered for @{name}")
                 return None
-            result = function(params)
+            try:
+                result = function(params)
+            except Exception as error:
+                self.error(ctx, f"@{name} failed: {error}")
+                return None
+            if inspect.isawaitable(result):
+                if inspect.iscoroutine(result):
+                    result.close()
+                self.error(ctx, f"@{name} must return synchronously")
+                return None
             if signature.returns is not None and not value_matches(
                 result, signature.returns, self.library, final=self.final
             ):

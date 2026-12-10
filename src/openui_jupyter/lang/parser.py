@@ -208,8 +208,14 @@ def value_matches(value: Any, schema: Schema, library: LibrarySpec, *, final: bo
                 schema = library.definitions.get(name.removeprefix("#/$defs/"), {})
         else:
             return False
-    if options := alternatives(schema):
-        return any(value_matches(value, option, library, final=final) for option in options)
+    if (options := alternatives(schema)) and not any(
+        value_matches(value, option, library, final=final) for option in options
+    ):
+        return False
+    if not all(
+        value_matches(value, option, library, final=final) for option in schema.get("allOf", ())
+    ):
+        return False
     if not scalar_matches(value, schema, final=final):
         return False
     if isinstance(value, list) and isinstance(items := schema.get("items"), dict):
@@ -274,12 +280,19 @@ class _Compiler:
         return replace(statement, value=value)
 
     def checked(
-        self, expr: Expr, schema: Schema, name: str, path: str, signature: Signature
+        self,
+        expr: Expr,
+        schema: Schema,
+        name: str,
+        path: str,
+        signature: Signature,
+        *,
+        keep_null: bool = False,
     ) -> tuple[Expr, bool]:
         if isinstance(expr, Discard):
             return expr, False
         schema = self.library.data_schema(schema)
-        if isinstance(expr, Literal) and expr.value is None:
+        if keep_null and isinstance(expr, Literal) and expr.value is None:
             return expr, False
 
         def mismatch() -> tuple[Expr, bool]:
@@ -295,25 +308,62 @@ class _Compiler:
             return expr, False
         if slot and not value_matches(value, schema, self.library, final=self.final):
             return mismatch()
-        if isinstance(expr, Array) and not alternatives(schema):
-            shape = {k: v for k, v in schema.items() if k == "type"}
-            if not scalar_matches(value, shape, final=self.final):
+        if isinstance(expr, (Array, Object)):
+            if not scalar_matches(value, {"type": schema.get("type")}, final=self.final):
                 return mismatch()
+            if alternatives(schema):
+                return expr, False
+        if isinstance(expr, Array):
             items = schema.get("items")
             if isinstance(items, dict):
                 checked = [
-                    self.checked(item, items, name, path_at(path, i), signature)
+                    self.checked(item, items, name, path_at(path, i), signature, keep_null=True)
                     for i, item in enumerate(expr.items)
                 ]
                 return Array(tuple(item for item, _ in checked)), any(bad for _, bad in checked)
         elif isinstance(expr, Object):
-            shape = {k: v for k, v in schema.items() if k == "type"}
-            if not scalar_matches(value, shape, final=self.final):
-                return mismatch()
-            return expr, False
+            return self.object(expr, schema, name, path, signature)
         elif not value_matches(value, schema, self.library, final=self.final):
             return mismatch()
         return expr, False
+
+    def object(
+        self, expr: Object, schema: Schema, name: str, path: str, signature: Signature
+    ) -> tuple[Expr, bool]:
+        props = schema.get("properties", {})
+        required = dict.fromkeys(schema.get("required", ()))
+        values = {}
+        invalid = False
+        for key, item in dict(expr.items).items():
+            rule = props.get(key, schema.get("additionalProperties", {}))
+            item_path = path_at(path, key)
+            if rule is False:
+                self.report("type-mismatch", name, item_path, signature)
+                invalid = True
+                continue
+            if not isinstance(rule, dict):
+                values[key] = item
+                continue
+            checked, bad = self.checked(item, rule, name, item_path, signature)
+            invalid |= bad
+            if isinstance(checked, Discard):
+                if "default" in rule:
+                    checked = _default_ast(rule["default"])
+                elif key in required:
+                    return Discard(expr), True
+                else:
+                    continue
+            values[key] = checked
+        for key in required:
+            if key in values:
+                continue
+            self.report("missing-required", name, path_at(path, key), signature)
+            invalid = True
+            rule = props.get(key, {})
+            if "default" not in rule:
+                return Discard(expr), True
+            values[key] = _default_ast(rule["default"])
+        return Object(tuple(values.items())), invalid
 
     def parameters(
         self, call: Call, signature: Signature, args: tuple[Expr, ...], *, action: bool = False
@@ -502,6 +552,7 @@ class StreamingParser:
 
     def __init__(self, library: LibrarySpec):
         self.library = library
+        self._unprefixed = BUILTINS | ACTIONS | library.functions.keys() | library.actions.keys()
         self._source = ""
         self._prefix = ""
         self._statements: dict[str, Statement] = {}
@@ -515,11 +566,15 @@ class StreamingParser:
         self._source += chunk
         try:
             source = prepare(self._source, final=final)
-            if not source.startswith(self._prefix):
+            offset = len(self._prefix)
+            suffix = source[offset:]
+            # A comment or marker can disappear during preparation, exposing a
+            # ternary continuation just after what looked like a stable prefix.
+            if not source.startswith(self._prefix) or (offset and suffix.lstrip().startswith("?")):
                 self._prefix = ""
                 self._statements.clear()
-            offset = len(self._prefix)
-            frame = scan(source[offset:])
+                offset, suffix = 0, source
+            frame = scan(suffix, self._unprefixed)
             self._prefix = source[: offset + frame.consumed]
             self._statements.update((stmt.name, stmt) for stmt in frame.completed)
             current = self._statements.copy()
@@ -548,11 +603,15 @@ class StreamingParser:
         return self._finished if self._finished is not None else self.push("", final=True)
 
 
-def merge(current: str, patch: str) -> str:
+def merge(current: str, patch: str, library: LibrarySpec | None = None) -> str:
     """Replace and delete named statements, then remove values made unreachable."""
 
+    unprefixed = BUILTINS | ACTIONS
+    if library is not None:
+        unprefixed |= library.functions.keys() | library.actions.keys()
+
     def statements(text: str) -> Iterable[Statement]:
-        result = scan(prepare(text))
+        result = scan(prepare(text), unprefixed)
         return [*result.completed, *([result.tail] if result.tail else [])]
 
     merged = _deduplicate(statements(current))
