@@ -58,8 +58,14 @@ class _Query:
     inputs: dict[str, Any] | None = None
     result: Any = MISSING
     task: asyncio.Task[None] | None = None
+    interval: float = 0
     timer: asyncio.TimerHandle | None = None
     error: OpenUIError | None = None
+
+    def cancel_timer(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+            self.timer = None
 
 
 @dataclass
@@ -119,7 +125,11 @@ class ToolManager:
         self._queries, self._mutations = queries, mutations
 
     def start(self) -> None:
-        self._loop = asyncio.get_running_loop()
+        loop = asyncio.get_running_loop()
+        if loop is not self._loop:
+            for query in self._queries.values():
+                query.cancel_timer()
+        self._loop = loop
         self.refresh()
 
     async def wait_idle(self) -> None:
@@ -192,7 +202,17 @@ class ToolManager:
                 "state": {key: evaluator.state.get(key) for key in state_reads},
                 "queries": {dep: self._queries[dep].result for dep in deps},
             }
+            interval = 0
+            if len(query.expr.args) > 3:
+                interval = number(evaluator.value(query.expr.args[3], Context(name, stack=(name,))))
+                if interval <= 0 or not math.isfinite(interval):
+                    interval = 0
+            if interval != query.interval:
+                query.cancel_timer()
+                query.interval = interval
             if force != name and json_equal(inputs, query.inputs):
+                if query.task is None and query.timer is None and interval > 0:
+                    query.timer = self._loop.call_later(interval, self._refresh_one, name)
                 continue
             self._cancel_query(query)
             query.inputs = deepcopy(inputs)
@@ -239,9 +259,7 @@ class ToolManager:
         if query.task:
             query.task.cancel()
             query.task = None
-        if query.timer:
-            query.timer.cancel()
-            query.timer = None
+        query.cancel_timer()
 
     @staticmethod
     def _invocation(expr: Call, name: str, evaluator: Evaluator) -> tuple[str, dict[str, Any]]:
@@ -277,11 +295,6 @@ class ToolManager:
         query.error = error
         if error is None:
             query.result = data
-        if len(query.expr.args) > 3 and self._loop is not None:
-            refresh = self.evaluator().value(query.expr.args[3], Context(name, stack=(name,)))
-            interval = number(refresh)
-            if interval > 0 and math.isfinite(interval):
-                query.timer = self._loop.call_later(interval, self._refresh_one, name)
         self.refresh()
         self.publish()
 

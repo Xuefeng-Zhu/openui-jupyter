@@ -71,6 +71,44 @@ def test_query_dependencies_recompute_through_aliases(library):
     asyncio.run(scenario())
 
 
+def test_query_polling_reconciles_interval_without_changing_arguments(library):
+    async def scenario():
+        calls = []
+        polled = asyncio.Event()
+
+        async def sample(args):
+            calls.append(args)
+            if len(calls) == 2:
+                polled.set()
+            return len(calls)
+
+        runtime = Runtime(library, tools={"sample": sample})
+        try:
+            runtime.load(
+                'root = Stack([Metric("Sample", result)])\n'
+                'result = Query("sample", {limit: 3}, 0, $interval)\n$interval = 0'
+            )
+            runtime.start()
+            await runtime.wait_idle()
+            assert calls == [{"limit": 3}]
+
+            runtime.set_state("$interval", 5)
+            await asyncio.sleep(0.04)
+            assert calls == [{"limit": 3}]
+
+            runtime.set_state("$interval", 0.02)
+            await asyncio.wait_for(polled.wait(), timeout=2)
+            runtime.set_state("$interval", 0)
+            await asyncio.sleep(0.08)
+            await runtime.wait_idle()
+            assert calls == [{"limit": 3}, {"limit": 3}]
+            assert runtime.frame.root.props["children"][0].props["value"] == 2
+        finally:
+            await runtime.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_stale_results_cannot_overwrite_newer_query_results(library):
     async def scenario():
         started = asyncio.Event()
