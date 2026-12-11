@@ -112,6 +112,7 @@ class Runtime:
         self._keep_pending = keep_pending
         self._state = deepcopy(dict(state or {}))
         self._written = set(self._state)
+        self._stream_defaults: set[str] = set()
         self._defaults: dict[str, Any] = {}
         provider = CallableTools(tools) if tools is None or isinstance(tools, Mapping) else tools
         self._tools = ToolManager(provider, lambda: self._evaluator(live_queries=True), self._render)
@@ -186,6 +187,12 @@ class Runtime:
                 defaults[name] = None if value is MISSING else value
         for name in program.state_names:
             defaults.setdefault(name, None)
+        if program.final:
+            for name in self._stream_defaults - defaults.keys() - self._written:
+                self._state.pop(name, None)
+            self._stream_defaults.clear()
+        else:
+            self._stream_defaults.update(defaults.keys() - self._state.keys())
         self._defaults = defaults
         for name, value in defaults.items():
             if name not in self._written:

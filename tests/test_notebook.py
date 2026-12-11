@@ -178,6 +178,24 @@ def test_complete_state_reference_survives_a_provisional_reference_to_the_same_k
         view.close()
 
 
+def test_replaced_stream_framing_drops_only_transient_page_defaults():
+    events = []
+    view = Renderer(on_action=events.append)
+    try:
+        view.set_response('root = Button("Old")\n$committed = "kept"')
+        view.push('root = Button("Speculative")\n$draft = "old"\n$type = "default"\n')
+        assert view.runtime.state["$draft"] == "old"
+        view.runtime.set_state("$type", "typed")
+        view.push('```openui\nroot = Button("Send")\n$live = "new"\n```')
+        view.end()
+        next(descendants(view, widgets.Button)).click()
+        assert events[0]["formState"] == {"$committed": "kept", "$type": "typed", "$live": "new"}
+        view.apply_patch('root = Button("Patched")\n$live = null')
+        assert view.runtime.state["$live"] == "new"
+    finally:
+        view.close()
+
+
 def test_explicit_input_binding_transforms_writes_and_updates_dependent_heading():
     view = Renderer()
     try:
