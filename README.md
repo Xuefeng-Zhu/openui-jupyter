@@ -33,14 +33,22 @@ python -m jupyterlab examples/demo.ipynb
 
 On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`.
 The same requirements file configures Binder. Once installed, the examples run
-locally without an API key. If you already have JupyterLab, install the renderer from
-[PyPI](https://pypi.org/project/openui-jupyter/) in your notebook kernel's environment:
+locally without an API key. To install the current fixes from this Git checkout
+into an existing JupyterLab kernel environment, run this from the repository root:
 
 ```bash
-python -m pip install "openui-jupyter[render,charts,dataframes]"
+python -m pip install ".[render,charts,dataframes]"
 ```
 
-Install plain `openui-jupyter` for headless parsing and evaluation.
+[PyPI](https://pypi.org/project/openui-jupyter/) serves **0.1.0**. That release
+can enable actions after a provider ends a partial response with `length` or
+`content_filter`. The Git checkout reports the interruption and keeps actions disabled.
+
+```bash
+python -m pip install "openui-jupyter[render,charts,dataframes]==0.1.0"
+```
+
+For headless parsing and evaluation, install the package without extras.
 
 ## Quickstart
 
