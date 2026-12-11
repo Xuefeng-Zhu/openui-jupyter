@@ -243,6 +243,31 @@ def test_matplotlib_chart_repaints_when_empty_data_returns():
         view.close()
 
 
+def test_required_checkbox_group_needs_a_selection_on_submit():
+    events = []
+    view = Renderer(on_action=events.append)
+    try:
+        view.set_response(
+            'root = Form("prefs", Buttons([Button("Save")]), '
+            '[FormControl("Options", CheckBoxGroup("choices", '
+            '[CheckBoxItem("A", "", "a")], {required: true}))])'
+        )
+        checkbox, = descendants(view, widgets.Checkbox)
+        save, = descendants(view, widgets.Button)
+        save.click()
+        assert events == []
+        assert view.runtime.field_errors["prefs"]["choices"] == "At least one option is required"
+        checkbox.value = True
+        save.click()
+        assert len(events) == 1
+        assert view.state["forms"]["prefs"]["choices"] == {"a": True}
+        checkbox.value = False
+        save.click()
+        assert len(events) == 1
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [

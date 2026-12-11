@@ -35,8 +35,11 @@ def validate_field(value: Any, rules: Mapping[str, Any] | None = None) -> str | 
     for rule, param in rules.items():
         if param is False or param is None:
             continue
-        if rule == "required" and empty:
-            return "This field is required"
+        if rule == "required":
+            if empty:
+                return "This field is required"
+            if isinstance(value, dict) and all(item is False for item in value.values()):
+                return "At least one option is required"
         if empty:
             continue
         if rule == "email" and (
