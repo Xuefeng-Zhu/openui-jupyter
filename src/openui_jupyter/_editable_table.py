@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 def _cell(
-    view: Renderer, path: _Path, column: Mapping[str, Any], value: Any
+    view: Renderer, path: _Path, column: Mapping[str, Any], value: Any, label: str,
 ) -> widgets.ValueWidget:
     kind = column["type"]
     if kind == "select":
@@ -34,12 +34,21 @@ def _cell(
     else:
         cell = view._widget(path, widgets.Text)
         value = string(value)
-    if not hasattr(cell, "_openui_saved_value") or cell._openui_saved_value != value:
+    if not hasattr(cell, "_openui_saved_value"):
+        cell.observe(_edit_changed, names="value")
+    if getattr(cell, "_openui_saved_value", None) != value:
         cell.value = value
-        cell._openui_saved_value = value
+    cell._openui_saved_value = value
+    cell.description = label
+    cell.add_class("openui-cell-editor")
     cell.disabled = not view.runtime.program.final
     cell.layout.width = "100%"
     return cell
+
+
+def _edit_changed(change: Any) -> None:
+    if update := getattr(change.owner, "_openui_update_save", None):
+        update()
 
 
 def render_editable_table(
@@ -72,6 +81,7 @@ def render_editable_table(
                 (*path, "cell", row["id"], index, i),
                 column,
                 values[i] if i < len(values) else None,
+                f"{column.get('header') or column['key']}, row {row['id'] or index + 1}",
             )
             for i, column in enumerate(columns)
         ]
@@ -91,6 +101,16 @@ def render_editable_table(
         view.runtime.write_field(field, data, form=name)
 
     save_button = view._button((*path, "save"), {"label": "Save Changes"}, name, before=save)
+    editors = [cell for _, cells in rows for cell in cells]
+
+    def update_save() -> None:
+        save_button.disabled = not view.runtime.program.final or not any(
+            cell.value != cell._openui_saved_value for cell in editors
+        )
+
+    for cell in editors:
+        cell._openui_update_save = update_save
+    update_save()
     result = view._widget(path, widgets.VBox)
     view._set_children(result, (table, save_button))
     return result

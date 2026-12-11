@@ -120,7 +120,8 @@ STYLE = """
 .openui-renderer .openui-table th { background: var(--openui-panel); text-align: start; }
 .openui-renderer .openui-field-error { color: var(--openui-danger); }
 .openui-renderer .openui-form-control { gap: .15rem; }
-.openui-renderer .openui-form-control :is(.widget-label, .openui-choice-label) {
+.openui-renderer .openui-form-control :is(.widget-label, .openui-choice-label),
+.openui-renderer .openui-cell-editor .widget-label {
   position: absolute;
   width: 1px;
   height: 1px;

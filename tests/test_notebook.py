@@ -306,6 +306,39 @@ def test_renderer_snapshot_restores_first_query_and_scoped_fields():
         restored.close()
 
 
+def test_editable_table_labels_cells_and_saves_only_dirty_rows():
+    events = []
+    view = Renderer(on_action=events.append)
+    source = (
+        'root = EditableTable("roster", [{type: "text", key: "name", header: "Name"}], '
+        '[{id: "r1", values: ["Ada"]}, {id: "r2", values: ["Jo"]}])'
+    )
+    try:
+        view.push(source)
+        first, second = descendants(view, widgets.Text)
+        save, = descendants(view, widgets.Button)
+        assert (first.description, second.description) == ("Name, row r1", "Name, row r2")
+        assert first.disabled and save.disabled
+        view.end()
+        assert not first.disabled and save.disabled
+        save.click()
+        assert not events
+        first.value = "AVA"
+        assert not save.disabled
+        first.value = "Ada"
+        assert save.disabled
+        first.value = "Ava"
+        save.click()
+        assert save.disabled
+        save.click()
+        assert len(events) == 1
+        assert events[0]["formState"]["roster"]["roster"]["value"] == [
+            {"id": "r1", "values": ["Ava"]}, {"id": "r2", "values": ["Jo"]},
+        ]
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [
