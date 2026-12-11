@@ -48,6 +48,7 @@ class Library:
         self._functions: dict[str, Signature] = dict(self._base.functions)
         self._actions: dict[str, Signature] = dict(self._base.actions)
         self._factories: dict[str, ComponentFactory] = {}
+        self._memoized_components: set[str] = set()
         self._callbacks: dict[str, Function] = {}
 
     @property
@@ -70,6 +71,11 @@ class Library:
         """Snapshot the registered function implementations."""
         return dict(self._callbacks)
 
+    @property
+    def memoized_components(self) -> frozenset[str]:
+        """Component factories that depend only on their props and context reads."""
+        return frozenset(self._memoized_components)
+
     def _register(self, name: str, target: dict[str, Signature], signature: Signature) -> None:
         validate_name(name)
         if name in target or any(
@@ -88,6 +94,7 @@ class Library:
         signature: str = "",
         description: str = "",
         group: str = "Other",
+        memoize: bool = False,
     ) -> Callable[[_Factory], _Factory]:
         """Decorate a native widget factory. Parameter schema order defines argument order."""
         schema = Signature.from_schema(
@@ -100,6 +107,8 @@ class Library:
         def register(factory: _Factory) -> _Factory:
             self._register(name, self._components, schema)
             self._factories[name] = factory
+            if memoize:
+                self._memoized_components.add(name)
             return factory
 
         return register

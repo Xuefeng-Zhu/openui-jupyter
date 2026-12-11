@@ -38,6 +38,7 @@ from .lang import (
 from .lang.evaluation import Function
 from .lang.model import Program
 from .lang.runtime import Frame
+from .lang.schema import json_equal
 from .lang.values import string
 from .library import ComponentFactory, Library, library_spec
 from .tools import NotebookTools, Tools
@@ -47,6 +48,7 @@ _Widget = TypeVar("_Widget", bound=widgets.Widget)
 _ErrorHandler = Callable[[tuple[OpenUIError, ...]], None]
 _GAPS = ("none", "xs", "s", "l", "xl", "2xl")
 _TEXT_COMPONENTS = {"TextContent", "MarkDownRenderer"}
+_LAYOUT_COMPONENTS = {"Stack", "Card", "Form", "Buttons"}
 
 
 def _contains_element(value: Any) -> bool:
@@ -82,6 +84,20 @@ class _DrawState:
     clicks: dict[widgets.Button, _Click]
     errors: list[OpenUIError]
     retired: set[widgets.Widget] = field(default_factory=set)
+    paths: list[_Path] = field(default_factory=list)
+    reads: list[tuple[Field, str | None, Any]] = field(default_factory=list)
+    uncached: int = 0
+
+
+@dataclass
+class _Painted:
+    node: Element
+    context: tuple[int, bool, str | None, FieldLabel | None]
+    widget: widgets.Widget
+    paths: tuple[_Path, ...]
+    reads: tuple[tuple[Field, str | None, Any], ...]
+    controls: dict[widgets.Widget, _Control]
+    clicks: dict[widgets.Button, _Click]
 
 
 class ComponentContext:
@@ -131,7 +147,9 @@ class ComponentContext:
 
     def read(self, value: Any) -> Any:
         """Return a prop value, dereferencing state bindings."""
-        return self._view.runtime.read(value)
+        if isinstance(value, Binding):
+            return self.read_field(Field(value.name, self._node.type, value))
+        return value
 
     def bind(
         self, widget: widgets.ValueWidget, binding: Binding, *, name: str | None = None,
@@ -144,7 +162,10 @@ class ComponentContext:
 
     def read_field(self, field: Field) -> Any:
         """Read the field value in this factory's form scope."""
-        return self._view.runtime.read_field(field, form=self._form)
+        value = self._view.runtime.read_field(field, form=self._form)
+        if self._view._drawing is not None:
+            self._view._drawing.reads.append((field, self._form, deepcopy(value)))
+        return value
 
     def register_field(self, widget: widgets.ValueWidget, field: Field) -> None:
         """Register a widget's value for edits, form payloads and validation."""
@@ -185,6 +206,7 @@ class Renderer(widgets.VBox):
         self.add_class("openui-renderer")
         self.layout.width = "100%"
         self._factories = library.factories if isinstance(library, Library) else {}
+        self._memoized_components = library.memoized_components if isinstance(library, Library) else ()
         if isinstance(library, Library):
             functions = {**library.functions, **(functions or {})}
             library = library.spec
@@ -224,6 +246,7 @@ class Renderer(widgets.VBox):
         self._widgets: dict[_Path, widgets.Widget] = {}
         self._text_props: dict[_Path, Mapping[str, Any]] = {}
         self._factory_outputs: dict[_Path, widgets.Widget] = {}
+        self._painted: dict[_Path, _Painted] = {}
         self._seen: set[_Path] = set()
         self._controls: dict[widgets.Widget, _Control] = {}
         self._clicks: dict[widgets.Button, _Click] = {}
@@ -413,6 +436,7 @@ class Renderer(widgets.VBox):
             self._widgets.clear()
             self._text_props.clear()
             self._factory_outputs.clear()
+            self._painted.clear()
         super().close()
         self.layout.close()
         return unsubscribe is not None
@@ -535,6 +559,9 @@ class Renderer(widgets.VBox):
                 self._factory_outputs = {
                     path: widget for path, widget in self._factory_outputs.items() if widget in live
                 }
+            for path, entry in tuple(self._painted.items()):
+                if not entry.paths or entry.paths[0] not in self._seen:
+                    del self._painted[path]
 
     @staticmethod
     def _dispose(widget: widgets.Widget) -> None:
@@ -546,6 +573,8 @@ class Renderer(widgets.VBox):
 
     def _widget(self, path: _Path, cls: type[_Widget], **initial: Any) -> _Widget:
         self._seen.add(path)
+        if self._drawing is not None:
+            self._drawing.paths.append(path)
         widget = self._widgets.get(path)
         if not isinstance(widget, cls):
             if widget is not None:
@@ -637,10 +666,50 @@ class Renderer(widgets.VBox):
     def _element(
         self, node: Element, path: _Path, form: str | None, *, field_label: FieldLabel | None = None,
     ) -> widgets.Widget:
+        draw = self._drawing
+        assert draw is not None
+        if node.type not in _LAYOUT_COMPONENTS and node.type not in self._memoized_components:
+            if node.type not in _TEXT_COMPONENTS:
+                draw.uncached += 1
+            return self._paint_element(node, path, form, field_label)
+
+        context = (self._response_generation, self.runtime.program.final, form, field_label)
+        former = self._painted.pop(path, None)
+        if (
+            former is not None and former.context == context and former.node == node
+            and all(
+                json_equal(self.runtime.read_field(field, form=scope), value)
+                for field, scope, value in former.reads
+            )
+        ):
+            self._seen.update(former.paths)
+            draw.paths.extend(former.paths)
+            draw.reads.extend(former.reads)
+            self._controls.update(former.controls)
+            self._clicks.update(former.clicks)
+            self._painted[path] = former
+            return former.widget
+
+        first_path, first_read = len(draw.paths), len(draw.reads)
+        uncached, errors = draw.uncached, len(draw.errors)
+        widget = self._paint_element(node, path, form, field_label)
+        if draw.uncached == uncached and len(draw.errors) == errors:
+            paths = tuple(dict.fromkeys(draw.paths[first_path:]))
+            models = {self._widgets[key] for key in paths}
+            self._painted[path] = _Painted(
+                deepcopy(node), context, widget, paths, tuple(draw.reads[first_read:]),
+                {model: self._controls[model] for model in models if model in self._controls},
+                {model: self._clicks[model] for model in models if model in self._clicks},
+            )
+        return widget
+
+    def _paint_element(
+        self, node: Element, path: _Path, form: str | None, field_label: FieldLabel | None,
+    ) -> widgets.Widget:
         props = node.props
         if factory := self._factories.get(node.type):
             widget = self._factory_widget(factory, node, path, form)
-        elif node.type in {"Stack", "Card", "Form", "Buttons"}:
+        elif node.type in _LAYOUT_COMPONENTS:
             widget = self._widget(path, widgets.Box)
             widget.add_class("openui-box")
             for gap in _GAPS:
@@ -730,6 +799,7 @@ class Renderer(widgets.VBox):
                         draw.retired.add(previous)
                     self._widgets[key] = widget
                     self._seen.add(key)
+                    draw.paths.append(key)
                 self._factory_outputs[path] = widget
                 return widget
             except Exception as error:
@@ -758,6 +828,9 @@ class Renderer(widgets.VBox):
                 if key[:depth] == path:
                     del self._factory_outputs[key]
             self._factory_outputs.update(former_outputs)
+            for key in tuple(self._painted):
+                if key[:depth] == path:
+                    del self._painted[key]
             for model, state in states.items():
                 with model.hold_trait_notifications():
                     for name, value in state.items():

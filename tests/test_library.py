@@ -136,6 +136,60 @@ def test_nested_factory_slots_share_form_scope_and_validate_custom_fields():
         view.close()
 
 
+def test_memoized_factory_reuses_widgets_and_keeps_binding_and_click_callbacks():
+    library = Library()
+    painted, events = [], []
+
+    @library.component(
+        "Meter", params={"type": "object", "properties": {"value": TEXT}},
+        signature="Meter(value: $binding<string>)", memoize=True,
+    )
+    def meter(ctx, props):
+        value = ctx.read(props["value"])
+        painted.append(value)
+        field = ctx.widget(widgets.Text, key="field")
+        field.value = value
+        field.disabled = not ctx.final
+        if isinstance(props["value"], Binding):
+            ctx.bind(field, props["value"])
+        button = ctx.widget(widgets.Button, key="button", description="Send")
+        ctx.on_click(button, Action((ActionStep("ToAssistant", (value,)),)))
+        box = ctx.widget(widgets.VBox)
+        box.children = (field, button)
+        return box
+
+    view = Renderer(library, on_action=events.append)
+    try:
+        names = [f"fixed{i}" for i in range(100)]
+        source = 'root = Stack([' + ", ".join([*names, "bound", "tail"]) + '])\n'
+        source += 'bound = Meter($value)\n$value = "before"\n'
+        source += "".join(f'{name} = Meter("{name}")\n' for name in names)
+        view.push(source + 'tail = TextContent("')
+        first, bound = view.children[-1].children[0], view.children[-1].children[-2]
+        painted.clear()
+        for _ in range(25):
+            view.push("x")
+        assert painted == []
+        view.end()
+        field, button = bound.children
+        assert not field.disabled and not button.disabled
+        painted.clear()
+        view.apply_patch('tail = TextContent("Patched")')
+        assert painted == []
+        assert view.children[-1].children[0] is first
+        assert view.children[-1].children[-2] is bound
+        button.click()
+        assert events[-1]["humanFriendlyMessage"] == "before"
+        field.value = "after"
+        assert painted == ["after"]
+        assert view.runtime.state["$value"] == "after"
+        assert bound.children == (field, button)
+        button.click()
+        assert events[-1]["humanFriendlyMessage"] == "after"
+    finally:
+        view.close()
+
+
 def test_failed_factory_keeps_its_last_widget_while_siblings_advance():
     library = Library()
     failed_widgets = []
