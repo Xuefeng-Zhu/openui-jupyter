@@ -201,9 +201,15 @@ class Renderer(widgets.VBox):
         on_error: _ErrorHandler | None = None,
         initial_state: Mapping[str, Any] | None = None,
         on_state_change: Callable[[dict[str, Any]], None] | None = None,
+        theme: Literal["auto", "light", "dark"] = "auto",
     ):
+        if theme not in {"auto", "light", "dark"}:
+            raise ValueError("theme must be 'auto', 'light', or 'dark'")
         super().__init__()
         self.add_class("openui-renderer")
+        if theme != "auto":
+            self.add_class(f"openui-theme-{theme}")
+        self._theme = theme
         self.layout.width = "100%"
         self._factories = library.factories if isinstance(library, Library) else {}
         self._memoized_components = library.memoized_components if isinstance(library, Library) else ()
@@ -266,6 +272,13 @@ class Renderer(widgets.VBox):
     def library(self) -> LibrarySpec:
         """Return the active schema snapshot used for rendering and prompts."""
         return self.runtime.library
+
+    @property
+    def _dark_chart_theme(self) -> bool:
+        if self._theme == "auto":
+            browser = self._widgets.get(("browser",))
+            return isinstance(browser, BrowserBehavior) and browser.dark
+        return self._theme == "dark"
 
     @property
     def diagnostics(self) -> tuple[ParseDiagnostic, ...]:
@@ -583,11 +596,17 @@ class Renderer(widgets.VBox):
             widget = self._widgets[path] = cls(**initial)
             if isinstance(widget, widgets.DOMWidget):
                 widget.add_class(f"openui-model-{widget.model_id}")
-            if isinstance(widget, widgets.Button):
+            if isinstance(widget, BrowserBehavior):
+                widget.observe(self._browser_theme_changed, names="dark")
+            elif isinstance(widget, widgets.Button):
                 widget.on_click(self._clicked)
             elif isinstance(widget, widgets.ValueWidget) and not isinstance(widget, widgets.HTML):
                 widget.observe(self._changed, names="value")
         return widget
+
+    def _browser_theme_changed(self, _change: dict[str, Any]) -> None:
+        if self._theme == "auto" and self.comm is not None:
+            self._render()
 
     @staticmethod
     def _set_children(box: widgets.Box, children: tuple[widgets.Widget, ...]) -> None:

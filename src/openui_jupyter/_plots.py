@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import ipywidgets as widgets
 
+from ._theme import DARK_CHART, LIGHT_CHART, ChartColors
 from .lang import Element
 from .lang.values import string
 
@@ -29,7 +30,6 @@ CHARTS = {
     "RadialChart",
     "SingleStackedBarChart",
 }
-_PALETTE = ("#4775d1", "#129483", "#d36b2d", "#8a60c5", "#c75079", "#4382a5")
 
 
 @dataclass(frozen=True)
@@ -121,14 +121,17 @@ def _bqplot():
 
 def render_chart(view: Renderer, path: _Path, node: Element) -> widgets.Widget:
     chart = _chart(node)
+    colors = DARK_CHART if view._dark_chart_theme else LIGHT_CHART
     # Keep the same chart widget alive through data and title updates.
     bqplot = _bqplot()
     if bqplot is not None and chart.kind not in {"RadarChart", "RadialChart"}:
-        return _render_bqplot(view, path, chart, bqplot)
-    return _render_matplotlib(view, path, chart)
+        return _render_bqplot(view, path, chart, bqplot, colors)
+    return _render_matplotlib(view, path, chart, colors)
 
 
-def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widgets.Widget:
+def _render_bqplot(
+    view: Renderer, path: _Path, chart: _Chart, bq: Any, colors: ChartColors,
+) -> widgets.Widget:
     figure = view._widget(path, bq.Figure)
     figure.layout.height = f"{max(120, chart.height)}px"
     figure.layout.width = "100%"
@@ -138,13 +141,17 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
     axes = []
     with figure.hold_sync():
         figure.fig_margin = {"top": 20, "left": 65, "right": 30, "bottom": 55}
+        figure.background_style = {"fill": colors.background}
+        figure.legend_style = {"fill": colors.background}
+        figure.legend_text = {"fill": colors.foreground}
         if chart.kind == "PieChart":
             pie = view._widget((*path, "pie"), bq.Pie)
             series = chart.series[0] if chart.series else _Series("", (), ())
             with pie.hold_sync():
                 pie.sizes = series.y if any(series.y) else []
                 pie.labels = list(series.x) if any(series.y) else []
-                pie.colors = list(_PALETTE)
+                pie.colors = list(colors.marks)
+                pie.label_color = colors.foreground
                 pie.display_labels = "outside"
                 pie.inner_radius = 38 if chart.variant == "donut" else 0
                 pie.radius = 85
@@ -173,6 +180,8 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
                     axis = view._widget((*path, key, "axis"), bq.Axis, scale=scale)
                     axis.label = label
                     axis.orientation = orientation
+                    axis.color = axis.label_color = colors.foreground
+                    axis.grid_color = colors.border
                     axes.append(axis)
             if chart.kind in {"BarChart", "HorizontalBarChart", "SingleStackedBarChart"}:
                 # bqplot computes domains when it opens the mark's widget model.
@@ -198,7 +207,7 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
                     bars.display_legend = len(chart.series) > 1
                     bars.type = "stacked" if stacked else "grouped"
                     bars.orientation = "horizontal" if horizontal else "vertical"
-                    bars.colors = list(_PALETTE)
+                    bars.colors = list(colors.marks)
                     bars.tooltip = view._widget(
                         (*path, "bar-tooltip"), bq.Tooltip, fields=["x", "y"]
                     )
@@ -215,7 +224,7 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
                     with mark.hold_sync():
                         mark.x, mark.y = series.x, series.y
                         mark.labels = [series.name]
-                        mark.colors = [_PALETTE[index % len(_PALETTE)]]
+                        mark.colors = [colors.marks[index % len(colors.marks)]]
                         mark.display_legend = len(chart.series) > 1
                         if scatter:
                             mark.size = series.sizes
@@ -235,21 +244,30 @@ def _render_bqplot(view: Renderer, path: _Path, chart: _Chart, bq: Any) -> widge
     return figure
 
 
-def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Output:
+def _render_matplotlib(
+    view: Renderer, path: _Path, chart: _Chart, colors: ChartColors,
+) -> widgets.Output:
     output = view._widget(path, widgets.Output)
-    if getattr(output, "_openui_chart", None) == chart:
+    key = (chart, colors)
+    if getattr(output, "_openui_chart", None) == key:
         return output
     if not chart.series:
         output.outputs = ()
-        output._openui_chart = chart
+        output._openui_chart = key
         return output
 
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
 
     polar = chart.kind in {"RadarChart", "RadialChart"}
-    figure = Figure(figsize=(7, max(chart.height, 120) / 100), layout="constrained")
+    figure = Figure(
+        figsize=(7, max(chart.height, 120) / 100), layout="constrained", facecolor=colors.background,
+    )
     ax = figure.add_subplot(projection="polar" if polar else None)
+    ax.set_facecolor(colors.background)
+    ax.tick_params(colors=colors.foreground, grid_color=colors.border)
+    for spine in ax.spines.values():
+        spine.set_color(colors.border)
     kind = chart.kind
     horizontal = kind in {"HorizontalBarChart", "SingleStackedBarChart"}
     if kind == "PieChart":
@@ -258,13 +276,14 @@ def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Ou
             values, labels = series.y, series.x
             if chart.appearance == "semiCircular":
                 values, labels = (*values, sum(values)), (*labels, "")
-            colors = [_PALETTE[index % len(_PALETTE)] for index in range(len(values))]
+            palette = [colors.marks[index % len(colors.marks)] for index in range(len(values))]
             if chart.appearance == "semiCircular":
-                colors[-1] = "none"
+                palette[-1] = "none"
             ax.pie(
                 values,
                 labels=labels,
-                colors=colors,
+                colors=palette,
+                textprops={"color": colors.foreground},
                 startangle=0,
                 wedgeprops={
                     "width": 0.55 if chart.variant == "donut" else 1,
@@ -280,7 +299,7 @@ def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Ou
                 series.y,
                 s=[15 + 70 * val / max_size for val in series.sizes],
                 label=series.name,
-                color=_PALETTE[index % len(_PALETTE)],
+                color=colors.marks[index % len(colors.marks)],
             )
     else:
         labels = chart.series[0].x
@@ -290,7 +309,7 @@ def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Ou
         stacked = chart.variant == "stacked" or kind == "SingleStackedBarChart"
         positive, negative = [0.0] * len(positions), [0.0] * len(positions)
         for index, series in enumerate(chart.series):
-            color = _PALETTE[index % len(_PALETTE)]
+            color = colors.marks[index % len(colors.marks)]
             values = series.y
             if kind in {"BarChart", "HorizontalBarChart", "SingleStackedBarChart", "RadialChart"}:
                 width = 0.8 if stacked else 0.8 / len(chart.series)
@@ -343,10 +362,10 @@ def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Ou
             ax.invert_yaxis()
         else:
             ax.set_xticks(positions, labels, rotation=25 if len(labels) > 5 and not polar else 0)
-    ax.set_xlabel(chart.x_label)
-    ax.set_ylabel(chart.y_label)
+    ax.set_xlabel(chart.x_label, color=colors.foreground)
+    ax.set_ylabel(chart.y_label, color=colors.foreground)
     if len(chart.series) > 1 and any(series.name for series in chart.series):
-        ax.legend(loc="best")
+        ax.legend(loc="best", facecolor=colors.background, labelcolor=colors.foreground)
     if not polar and kind != "PieChart":
         ax.spines[["top", "right"]].set_visible(False)
         ax.grid(axis="x" if horizontal else "y", alpha=0.2)
@@ -360,5 +379,5 @@ def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Ou
             "metadata": {"image/png": {"alt": kind}},
         },
     )
-    output._openui_chart = chart
+    output._openui_chart = key
     return output

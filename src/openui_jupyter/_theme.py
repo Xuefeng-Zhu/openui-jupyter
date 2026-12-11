@@ -1,5 +1,25 @@
 """Styles scoped to OpenUI widget trees in notebook frontends."""
 
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class ChartColors:
+    foreground: str
+    background: str
+    border: str
+    marks: tuple[str, ...]
+
+
+LIGHT_CHART = ChartColors(
+    "#24262b", "#ffffff", "#c9ced6",
+    ("#4775d1", "#129483", "#d36b2d", "#8a60c5", "#c75079", "#4382a5"),
+)
+DARK_CHART = ChartColors(
+    "#eef0f5", "#24262b", "#686e7a",
+    ("#82a8fa", "#53d0bd", "#ed9b68", "#ba9aef", "#f68aac", "#79c9e8"),
+)
+
 STYLE = """
 <style>
 .openui-renderer {
@@ -21,6 +41,16 @@ STYLE = """
 .vscode-dark .openui-renderer, .vscode-high-contrast .openui-renderer { color-scheme: dark; }
 [data-jp-theme-light="true"] .openui-renderer,
 .vscode-light .openui-renderer { color-scheme: light; }
+.openui-renderer.openui-theme-light, .openui-renderer.openui-theme-dark {
+  --openui-fg: CanvasText;
+  --openui-bg: Canvas;
+  --openui-panel: Canvas;
+  --openui-muted: GrayText;
+  --openui-border: color-mix(in srgb, CanvasText 22%, Canvas);
+  --openui-accent: LinkText;
+}
+.openui-renderer.openui-theme-light { color-scheme: light; }
+.openui-renderer.openui-theme-dark { color-scheme: dark; }
 .openui-renderer .openui-box {
   --openui-gap: .65rem;
   box-sizing: border-box;

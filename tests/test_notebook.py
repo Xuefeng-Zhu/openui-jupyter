@@ -12,6 +12,7 @@ import pandas as pd
 import pytest
 
 from openui_jupyter import render
+from openui_jupyter._browser import BrowserBehavior
 from openui_jupyter.chat import Chat
 from openui_jupyter.lang import CallableTools, serialize
 from openui_jupyter.llm import LLM
@@ -259,6 +260,28 @@ def test_matplotlib_chart_repaints_when_empty_data_returns():
         assert "image/png" in output["data"]
     finally:
         view.close()
+
+
+def test_chart_theme_change_repaints_the_same_canvas():
+    pytest.importorskip("matplotlib")
+    auto, dark = Renderer(), Renderer(theme="dark")
+    try:
+        source = 'root = RadialChart(["A"], [4])'
+        auto.set_response(source)
+        dark.set_response(source)
+        canvas, = descendants(auto, widgets.Output)
+        explicit_canvas, = descendants(dark, widgets.Output)
+        light = canvas.outputs
+        assert explicit_canvas.outputs != light
+        browser, = descendants(auto, BrowserBehavior)
+        browser.dark = True
+        assert next(descendants(auto, widgets.Output)) is canvas
+        assert canvas.outputs == explicit_canvas.outputs
+        browser.dark = False
+        assert canvas.outputs == light
+    finally:
+        auto.close()
+        dark.close()
 
 
 def test_required_checkbox_group_needs_a_selection_on_submit():

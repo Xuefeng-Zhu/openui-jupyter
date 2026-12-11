@@ -126,13 +126,23 @@ function modalController(root, signal) {
 }
 
 export default {
-  render({ el }) {
+  render({ el, model }) {
     const doc = el.ownerDocument;
     const listeners = new AbortController();
     let root;
     let focused;
     let detachedAt = null;
     let modal;
+    const colorPreference = doc.defaultView.matchMedia("(prefers-color-scheme: dark)");
+    function syncTheme() {
+      const scheme = doc.defaultView.getComputedStyle(root).colorScheme;
+      const dark = scheme === "dark" || (scheme !== "light" && colorPreference.matches);
+      if (model.get("dark") !== dark) {
+        model.set("dark", dark);
+        model.save_changes();
+      }
+    }
+    const themeObserver = new MutationObserver(syncTheme);
     const observer = new MutationObserver(records => {
       modal.sync();
       if (!focused) return;
@@ -163,6 +173,11 @@ export default {
         if (!focused?.element.contains(event.target)) focused = null;
       }, options);
       modal = modalController(root, listeners.signal);
+      for (let node = root; node; node = node.parentElement) {
+        themeObserver.observe(node, { attributes: true, attributeFilter: ["class", "data-jp-theme-light"] });
+      }
+      colorPreference.addEventListener("change", syncTheme, { signal: listeners.signal });
+      syncTheme();
       observer.observe(root, {
         childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style"],
       });
@@ -175,6 +190,7 @@ export default {
     return () => {
       attachment.disconnect();
       observer.disconnect();
+      themeObserver.disconnect();
       modal?.deactivate();
       listeners.abort();
     };
