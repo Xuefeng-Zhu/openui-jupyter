@@ -92,6 +92,50 @@ def test_custom_factory_children_binding_and_action(author_library):
         view.close()
 
 
+def test_nested_factory_slots_share_form_scope_and_validate_custom_fields():
+    library = Library()
+    events = []
+
+    @library.component(
+        "Shell",
+        params={"type": "object", "properties": {
+            "content": {"type": "object", "properties": {
+                "buttons": {"type": "array", "items": {"$ref": "#/$defs/Button"}},
+            }},
+            "value": TEXT,
+        }},
+        signature="Shell(content: object, value: $binding<string>)",
+    )
+    def shell(ctx, props):
+        assert ctx.form == "profile"
+        field = ctx.widget(widgets.Text, key="field")
+        field.value = ctx.read(props["value"])
+        ctx.bind(field, props["value"], rules={"required": True})
+        box = ctx.widget(widgets.VBox)
+        box.children = (field, *ctx.children("content.buttons.0"))
+        return box
+
+    view = Renderer(library, on_action=events.append)
+    try:
+        view.set_response(
+            'root = Form("profile", Buttons([]), [Shell({buttons: [Button("Submit")]}, $name)])\n'
+            '$name = ""'
+        )
+        box = view.children[-1].children[0]
+        field, button = box.children
+        button.click()
+        assert not events
+        assert view.runtime.field_errors["profile"] == {"name": "This field is required"}
+        field.value = "River"
+        assert box.children == (field, button)
+        button.click()
+        assert events[0]["formState"] == {
+            "profile": {"name": {"value": "River", "componentType": "Shell"}}
+        }
+    finally:
+        view.close()
+
+
 def test_failed_factory_keeps_its_last_widget_while_siblings_advance():
     library = Library()
     failed_widgets = []

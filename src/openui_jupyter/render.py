@@ -105,11 +105,27 @@ class ComponentContext:
         self._managed.add(widget)
         return widget
 
-    def children(self, slot: str) -> tuple[widgets.Widget, ...]:
-        """Render a named child slot in the current form and omit pending children."""
-        children = self._view._children(
-            (*self._path, "factory-slot", slot), self._node.props.get(slot), self._form
-        )
+    @property
+    def form(self) -> str | None:
+        """The name of the surrounding form, or None for the page scope."""
+        return self._form
+
+    def children(self, slot: str | _Path) -> tuple[widgets.Widget, ...]:
+        """Render a slot such as `content.button` or `('sections', 0, 'body')`."""
+        parts = slot
+        if isinstance(slot, str):
+            parts = (slot,) if slot in self._node.props else tuple(slot.split("."))
+        value: Any = self._node.props
+        for part in parts:
+            if isinstance(value, Mapping):
+                value = value.get(part)
+            elif isinstance(value, (list, tuple)):
+                if isinstance(part, str) and part.isascii() and part.isdecimal():
+                    part = int(part) if len(part) <= len(str(len(value))) else -1
+                value = value[part] if isinstance(part, int) and 0 <= part < len(value) else None
+            else:
+                return ()
+        children = self._view._children((*self._path, "factory-slot", *parts), value, self._form)
         self._managed.update(children)
         return children
 
@@ -119,10 +135,20 @@ class ComponentContext:
 
     def bind(
         self, widget: widgets.ValueWidget, binding: Binding, *, name: str | None = None,
+        rules: Mapping[str, Any] | None = None,
     ) -> None:
         """Write edits on a widget from widget() back to state after streaming."""
+        self.register_field(
+            widget, Field(name or binding.name.removeprefix("$"), self._node.type, binding, rules)
+        )
+
+    def read_field(self, field: Field) -> Any:
+        """Read the field value in this factory's form scope."""
+        return self._view.runtime.read_field(field, form=self._form)
+
+    def register_field(self, widget: widgets.ValueWidget, field: Field) -> None:
+        """Register a widget's value for edits, form payloads and validation."""
         if self.final:
-            field = Field(name or binding.name.removeprefix("$"), self._node.type, binding)
             self._view._bind(widget, field, self._form, lambda: widget.value)
 
     def on_click(self, button: widgets.Button, action: Any, *, validate: bool = False) -> None:
