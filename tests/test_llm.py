@@ -125,6 +125,32 @@ def test_interrupted_stream_keeps_partial_content_inactive():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("finish_reason", ["length", "content_filter"])
+def test_incomplete_finish_reason_keeps_partial_content_inactive(finish_reason):
+    partial = 'root = Stack([Button("Submit"), detail])\ndetail = TextContent("Cut off'
+    final_chunk = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish_reason}]}
+    body = event(partial) + f"data: {json.dumps(final_chunk)}\n\ndata: [DONE]\n\n".encode()
+
+    def handler(_request):
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=body)
+
+    async def run():
+        view = Renderer()
+        try:
+            llm = LLM(model="test", transport=httpx.MockTransport(handler))
+            with pytest.raises(CompletionError, match=finish_reason):
+                await llm.render(view, "Show a submit button")
+            assert view.stream_status == "failed"
+            assert not view.runtime.program.final
+            button = view.children[-1].children[0]
+            assert button.description == "Submit"
+            assert button.disabled
+        finally:
+            await view.aclose()
+
+    asyncio.run(run())
+
+
 def test_chat_and_magic_mark_failed_view_for_interrupted_custom_llm(monkeypatch):
     class Interrupted(LLM):
         async def render(self, view, messages, *, system_prompt=None):

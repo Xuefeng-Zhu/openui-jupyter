@@ -115,13 +115,19 @@ class LLM:
                         raise CompletionError(f"Completion stream error: {message}")
                     for choice in chunk.get("choices") or ():
                         if choice.get("index", 0) == 0:
-                            if choice.get("finish_reason") is not None:
-                                finished = True
                             if content := (choice.get("delta") or {}).get("content"):
                                 if not isinstance(content, str):
                                     raise TypeError("Expected a string delta")
                                 received_text = True
                                 yield content
+                            finish_reason = choice.get("finish_reason")
+                            if finish_reason in ("length", "content_filter"):
+                                raise CompletionError(
+                                    f"The completion stream returned an incomplete response "
+                                    f"(finish_reason={finish_reason!r})."
+                                )
+                            if finish_reason is not None:
+                                finished = True
                 except (ValueError, TypeError, AttributeError) as exc:
                     raise CompletionError("Invalid JSON event in Chat Completions stream.") from exc
             if not received_text:

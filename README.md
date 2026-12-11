@@ -1,7 +1,6 @@
 # OpenUI Jupyter
 
 [![CI](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml)
-[![PyPI version](https://img.shields.io/pypi/v/openui-jupyter)](https://pypi.org/project/openui-jupyter/)
 [![Python 3.10, 3.11 and 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](#install)
 [![Open demo in Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/Xuefeng-Zhu/openui-jupyter/main?labpath=examples%2Fdemo.ipynb)
 
@@ -10,26 +9,49 @@ into native Jupyter controls, query a pandas DataFrame from a dropdown, or submi
 back to a Python function. With `Chat`, buttons can ask the model follow-up questions
 and each answer gets its own interactive view.
 
-*GIF placeholder for the dashboard streaming into JupyterLab.*
+[Watch the 75-second demo](https://youtu.be/mQqUyNqZsQk) · [Burn the Chat Renderer entry](https://www.burnthechat.com/?project=28ae9594-aab6-4aae-9a8e-2028c47303e7)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dashboard-dark.png">
+  <img alt="OpenUI dashboard in JupyterLab with delivery metrics and a chart" src="docs/screenshots/dashboard-light.png">
+</picture>
 
 ## Install
 
-Requires Python 3.10 or later. Install in the environment used by your notebook kernel.
+Requires Python 3.10 or later. For a fresh local JupyterLab setup, clone the repository
+and run these commands from its root in your Python environment.
 
 ```bash
-pip install "openui-jupyter[render,charts]"
+git clone https://github.com/Xuefeng-Zhu/openui-jupyter.git
+cd openui-jupyter
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r binder/requirements.txt
+python -m jupyterlab examples/demo.ipynb
 ```
 
-Add `dataframes` to the extras for pandas support and the full demo. The `render` extra
-includes Matplotlib, and `charts` adds interactive bqplot figures. The base package
-also supports headless parsing and evaluation.
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`.
+The same requirements file configures Binder. Once installed, the examples run
+locally without an API key. If you already have JupyterLab, install the renderer
+with `python -m pip install ".[render,charts,dataframes]"` in your notebook kernel's
+environment. Install with `python -m pip install .` for headless parsing and evaluation.
 
 ## Quickstart
 
-Open [quickstart.ipynb](examples/quickstart.ipynb) for a five-cell introduction.
-[demo.ipynb](examples/demo.ipynb) includes an offline dashboard replay, a form, a
-DataFrame query, and tabs and accordion panels. Both notebooks run without an API key.
-The Binder badge opens the demo in JupyterLab, where you can run all cells to replay it.
+Open the [demo in Binder](https://mybinder.org/v2/gh/Xuefeng-Zhu/openui-jupyter/main?labpath=examples%2Fdemo.ipynb)
+or use the local setup above. Choose **Run → Run All Cells**, then try these examples.
+
+- In [demo.ipynb](examples/demo.ipynb), watch the dashboard appear as OpenUI Lang
+  streams in, click **Save note** to call Python, then change the region to query a
+  local pandas DataFrame. An offline patch edits the chart in place.
+- In [custom_component.ipynb](examples/custom_component.ipynb), move the slider
+  and click **Record** to send its value to a Python callback.
+- In [quickstart.ipynb](examples/quickstart.ipynb), use the cell magic and stream a
+  short response directly from Python.
+
+The model-backed cells in the demo and quickstart opt in through environment variables.
+
+### Render in a notebook cell
 
 ```python
 from IPython.display import display
@@ -56,9 +78,9 @@ is available again.
 `Renderer(on_error=callback)` or `view.on_error(callback)` receives a tuple of
 `OpenUIError` objects whenever the diagnostics change. Each error carries a
 `source`, `code`, and `message`, plus a statement ID or tool name when available.
-An empty tuple signals full recovery. If a model stream is interrupted,
-`view.stream_status` becomes `"failed"`. Any partial answer stays visible with
-its actions and queries disabled.
+An empty tuple signals full recovery. If a model stream is interrupted or ends
+at the token limit or a content filter, `view.stream_status` becomes `"failed"`.
+Any partial answer stays visible with its actions and queries disabled.
 
 ### Parser diagnostics
 
@@ -154,6 +176,8 @@ the bundled library. A component's `params` is a JSON Schema object. Its
 
 ```python
 import ipywidgets as widgets
+from IPython.display import display
+
 from openui_jupyter import Library, prompt
 from openui_jupyter.render import ComponentContext, Renderer
 
@@ -245,9 +269,9 @@ cells keep those cells interactive.
 
 ## Conformance
 
-The fixture suite targets OpenUI Lang 1.0. Level 1 covers syntax, evaluation,
-intermediate streaming frames, final streaming equivalence, edits, round trips,
-and validation. Level 2 replays clicks and input changes through both the
+The vendored fixture suite targets [OpenUI Lang 1.0][language-spec]. Level 1 covers
+syntax, evaluation, intermediate streaming frames, final streaming equivalence,
+edits, round trips, and validation. Level 2 replays clicks and input changes through both the
 headless runtime and the ipywidgets renderer and checks tool calls in order.
 
 | Suite | Passing |
@@ -270,6 +294,8 @@ python -m pytest -q -m browser tests
 
 On Linux, use `python -m playwright install --with-deps chromium` if Chromium
 needs system libraries.
+
+[language-spec]: https://github.com/thesysdev/openui/blob/1e48099628c80956c88a495553ab64945b6db6cb/spec/language.md
 
 ## Component coverage
 
