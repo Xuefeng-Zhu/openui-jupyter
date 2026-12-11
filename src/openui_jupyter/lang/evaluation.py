@@ -147,7 +147,7 @@ class Evaluator:
                 return left if truthy(left) else self.value(expr.right, ctx)
             return binary(expr.op, left, self.value(expr.right, ctx))
         if isinstance(expr, Assign):
-            return self.value(expr.value, ctx)
+            return self.state.get(expr.name)
         if isinstance(expr, Component):
             return self._component(expr, ctx)
         if isinstance(expr, Call):

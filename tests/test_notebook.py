@@ -213,6 +213,19 @@ def test_explicit_input_binding_transforms_writes_and_updates_dependent_heading(
         view.close()
 
 
+def test_legacy_assignment_in_non_bindable_prop_reads_current_state():
+    view = Renderer()
+    try:
+        view.set_response('root = TextContent($city = "Rome")\n$city = "Paris"')
+        heading = view.children[-1]
+        assert "Paris" in heading.value
+        view.runtime.set_state("$city", "Tokyo")
+        assert view.children[-1] is heading
+        assert "Tokyo" in heading.value
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [
