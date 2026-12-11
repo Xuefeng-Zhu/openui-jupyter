@@ -400,6 +400,14 @@ def test_multiline_quotes_brackets_and_ternaries_remain_valid(library):
     ]
 
 
+def test_sum_and_avg_accumulate_left_to_right_in_binary64(library):
+    frame = Runtime(library).load(
+        'root = Stack([Metric("sum", @Sum(nums)), Metric("avg", @Avg(nums))])\n'
+        'nums = [1e16, 1.5, -1e16]'
+    )
+    assert [child.props["value"] for child in frame.root.props["children"]] == [2, 2 / 3]
+
+
 def test_fences_in_multiline_argument_are_text_in_batch_stream_and_patch(library):
     body = "Example:\n```openui\ninner = 123\n```\nEnd"
     source = f'root = Stack([Text(\n"{body}"\n)])'

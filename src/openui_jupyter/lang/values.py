@@ -214,10 +214,11 @@ def builtin(name: str, args: list[Any]) -> Any:
         if not items:
             return 0
         numbers = [number(item) for item in items]
-        if name == "Sum":
-            return sum(numbers, 0.0)
-        if name == "Avg":
-            return sum(numbers, 0.0) / len(numbers)
+        if name in ("Sum", "Avg"):
+            total = 0.0
+            for item in numbers:
+                total += float(item)
+            return total if name == "Sum" else total / len(numbers)
         return min(numbers) if name == "Min" else max(numbers)
     if name == "Sort":
         if not isinstance(first, list):
