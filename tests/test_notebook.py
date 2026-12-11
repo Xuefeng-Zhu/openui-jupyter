@@ -71,6 +71,29 @@ def test_rejected_custom_button_actions_are_inert(library):
         view.close()
 
 
+def test_rejected_builtin_button_actions_do_not_send_the_label():
+    events = []
+    view = Renderer(on_action=events.append)
+    try:
+        view.set_response(
+            'root = Stack([Button("Run", @Run(missing)), Button("Set", @Set(wrong, 1)), '
+            'Button("Reset", @Reset()), Button("Mixed", @Reset($x, "oops")), '
+            'Button("Bare")])\n$x = "default"'
+        )
+        view.runtime.set_state("$x", "changed")
+        run, set_, reset, mixed, bare = descendants(view, widgets.Button)
+        for button in (run, set_, reset, mixed):
+            button.click()
+        assert not events
+        assert view.runtime.state["$x"] == "default"
+        bare.click()
+        assert [(event["type"], event["humanFriendlyMessage"]) for event in events] == [
+            ("continue_conversation", "Bare")
+        ]
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize("declared_prefix", ["", "$d = 3\n"])
 def test_streamed_state_identifier_splits_match_batch_in_store_and_event(declared_prefix):
     before = declared_prefix + 'root = Stack([Button("Send"), TextContent("" + '

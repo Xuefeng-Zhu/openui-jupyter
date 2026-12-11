@@ -325,28 +325,29 @@ class Evaluator:
                 result[parameter.name] = value
         return result
 
-    def _action(self, expr: Call, ctx: Context) -> Action | None:
+    def _action(self, expr: Call, ctx: Context) -> Action:
         name, args = expr.name, expr.args
-        if name in {"Set", "Reset", "Run"}:
-            targets = args if name == "Reset" else args[:1]
-            if not targets or not all(isinstance(target, Ref) for target in targets):
-                return None
-            names = tuple(target.name for target in targets if isinstance(target, Ref))
+        if name == "Reset":
+            targets = tuple(
+                arg.name for arg in args if isinstance(arg, Ref) and arg.name.startswith("$")
+            )
+            return Action((ActionStep(name, targets),) if targets else ())
+        if name in {"Set", "Run"}:
+            if not args or not isinstance(args[0], Ref):
+                return Action(())
+            target = args[0].name
             if name == "Run":
-                stmt = self.statements.get(names[0])
+                stmt = self.statements.get(target)
                 if not stmt or stmt.kind not in (Kind.QUERY, Kind.MUTATION):
-                    return None
-            elif not all(target.startswith("$") for target in names):
-                return None
-            if name == "Set":
-                if len(args) < 2:
-                    return None
-                deferred = Deferred(args[1], ctx.statement_id, dict(ctx.locals), ctx.stack)
-                return Action((ActionStep(name, (*names, deferred)),))
-            return Action((ActionStep(name, names),))
+                    return Action(())
+                return Action((ActionStep(name, (target,)),))
+            if not target.startswith("$") or len(args) < 2:
+                return Action(())
+            deferred = Deferred(args[1], ctx.statement_id, dict(ctx.locals), ctx.stack)
+            return Action((ActionStep(name, (target, deferred)),))
         values = tuple(_null(self.value(arg, ctx)) for arg in args[:2])
         if not values:
-            return None
+            return Action(())
         if name == "OpenUrl":
             return Action((ActionStep(name, (string(values[0]),)),))
         context = values[1:] if len(values) == 2 and values[1] is not None else ()
