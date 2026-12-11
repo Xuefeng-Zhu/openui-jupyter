@@ -192,6 +192,7 @@ def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, l
     next_frame.dispatch_event("click")
     late = ui.get_by_text("Late sibling")
     expect(late).to_be_visible()
+    expect(link).to_be_focused()
     assert late.evaluate("(item) => item.getBoundingClientRect().top") < (
         ui.get_by_text("Growing text", exact=True).evaluate(
             "(item) => item.getBoundingClientRect().top"
@@ -203,6 +204,7 @@ def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, l
 
     next_frame.click()
     expect(ui.get_by_text("Query loaded")).to_be_visible()
+    expect(next_frame).to_be_focused()
     expect(ui.get_by_text("Waiting for query")).to_have_count(0)
     expect(save).to_be_enabled()
     for name, model_id in model_ids.items():

@@ -307,8 +307,8 @@ headless runtime and the ipywidgets renderer and checks tool calls in order.
 
 The optional browser test uses a local JupyterLab server and Playwright Chromium.
 It replays a response without model access and checks text growth, late siblings,
-widget identity, focus during text updates, query results, and form keyboard
-order. JupyterLab can drop keyboard focus when a new sibling is prepended.
+widget identity, focus during text updates and sibling insertion, query results,
+and form keyboard order.
 Pytest skips the replay when JupyterLab, Playwright, or Chromium is unavailable.
 
 ```bash

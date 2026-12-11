@@ -16,6 +16,7 @@ from typing import Any, Literal, TypeVar
 
 import ipywidgets as widgets
 
+from ._browser import BrowserBehavior
 from ._components import render_component
 from ._editable_table import render_editable_table
 from ._inputs import INPUTS, FieldLabel, render_input
@@ -483,6 +484,8 @@ class Renderer(widgets.VBox):
         try:
             css = self._widget(("style",), widgets.HTML, value=STYLE)
             css.layout.display = "none"
+            browser = self._widget(("browser",), BrowserBehavior)
+            browser.layout.display = "none"
             if frame.root is not None:
                 children = (self._element(frame.root, ("root", frame.root.type), None),)
             elif not frame.program.final and self._stream_error is None:
@@ -493,7 +496,7 @@ class Renderer(widgets.VBox):
                 draw.retired.add(self._widgets.pop(path))
                 self._text_props.pop(path, None)
                 self._cancel_dismissal(path)
-            return (css, *children)
+            return (css, browser, *children)
         except Exception:
             self._controls, self._clicks = draw.controls, draw.clicks
             raise
@@ -523,6 +526,8 @@ class Renderer(widgets.VBox):
                 assert self._drawing is not None
                 self._drawing.retired.add(widget)
             widget = self._widgets[path] = cls(**initial)
+            if isinstance(widget, widgets.DOMWidget):
+                widget.add_class(f"openui-model-{widget.model_id}")
             if isinstance(widget, widgets.Button):
                 widget.on_click(self._clicked)
             elif isinstance(widget, widgets.ValueWidget) and not isinstance(widget, widgets.HTML):

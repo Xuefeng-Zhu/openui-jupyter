@@ -28,7 +28,7 @@ Issues = "https://github.com/Xuefeng-Zhu/openui-jupyter/issues"
 "OpenUI language specification" = "https://github.com/thesysdev/openui/blob/1e48099628c80956c88a495553ab64945b6db6cb/spec/language.md"
 
 [project.optional-dependencies]
-render = ["ipython>=8", "ipywidgets>=8", "markdown-it-py>=3", "matplotlib>=3.7"]
+render = ["anywidget>=0.9", "ipython>=8", "ipywidgets>=8", "markdown-it-py>=3", "matplotlib>=3.7"]
 charts = ["openui-jupyter[render]", "bqplot>=0.12"]
 dataframes = ["pandas>=2"]
 
