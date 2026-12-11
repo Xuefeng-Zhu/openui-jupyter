@@ -5,12 +5,70 @@ from __future__ import annotations
 import inspect
 import json
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, get_args, get_origin
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any, get_args, get_origin
 
-from .lang.tools import CallableTools, ToolProvider
+from .lang.tools import CallableTools, ToolCallError, ToolProvider
+
+if TYPE_CHECKING:
+    from mcp import ClientSession
 
 PythonTool = Callable[..., Any]
 Tools = Mapping[str, PythonTool] | Sequence[PythonTool] | PythonTool | ToolProvider
+
+
+class MCPTools:
+    """Expose tools from an initialized MCP ClientSession through the provider protocol."""
+
+    def __init__(self, session: ClientSession, descriptions: dict[str, dict[str, Any]]):
+        self._session = session
+        self._descriptions = descriptions
+
+    @classmethod
+    async def from_session(cls, session: ClientSession) -> MCPTools:
+        """Discover all pages of tools. The caller owns the session lifetime."""
+        descriptions = {}
+        seen_cursors = set()
+        page = await session.list_tools()
+        while True:
+            for tool in page.tools:
+                description = {
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "inputSchema": tool.inputSchema,
+                }
+                if (output_schema := getattr(tool, "outputSchema", None)) is not None:
+                    description["outputSchema"] = output_schema
+                descriptions[tool.name] = description
+            cursor = page.nextCursor
+            if cursor is None:
+                return cls(session, descriptions)
+            if cursor in seen_cursors:
+                raise ToolCallError("MCP tool discovery returned a repeated cursor")
+            seen_cursors.add(cursor)
+            page = await session.list_tools(cursor=cursor)
+
+    def names(self) -> tuple[str, ...]:
+        return tuple(self._descriptions)
+
+    def describe(self) -> list[dict[str, Any]]:
+        return deepcopy(list(self._descriptions.values()))
+
+    async def call(self, name: str, args: dict[str, Any]) -> Any:
+        result = await self._session.call_tool(name, arguments=args)
+        text = [part.text for part in result.content if part.type == "text"]
+        if result.isError:
+            message = "\n".join(text) or "Unknown error"
+            raise ToolCallError(f"MCP tool error: {message}", code="mcp-tool-error")
+        if (structured := getattr(result, "structuredContent", None)) is not None:
+            return structured
+        if not text:
+            return None
+        combined = "".join(text)
+        try:
+            return json.loads(combined)
+        except json.JSONDecodeError:
+            return combined
 
 
 def _schema(annotation: Any) -> dict[str, Any]:
@@ -186,7 +244,7 @@ class NotebookTools:
         return (*self._callables.names(), *upstream)
 
     def describe(self) -> list[str | dict[str, Any]]:
-        if isinstance(self._provider, NotebookTools):
+        if isinstance(self._provider, (NotebookTools, MCPTools)):
             return [*self._descriptions, *self._provider.describe()]
         upstream = self._provider.names() if self._provider is not None else ()
         return [*self._descriptions, *upstream]

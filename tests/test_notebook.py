@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 from html import escape
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import httpx
@@ -15,6 +16,7 @@ from openui_jupyter.chat import Chat
 from openui_jupyter.lang import CallableTools, serialize
 from openui_jupyter.llm import LLM
 from openui_jupyter.render import Renderer
+from openui_jupyter.tools import MCPTools
 
 
 def descendants(widget, cls):
@@ -442,6 +444,76 @@ data = Query("query_sales", {where: {team: "Lab"}, columns: ["amount"], limit: 1
             await view.aclose()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("structured", [True, False])
+def test_mcp_session_runs_queries_and_surfaces_failed_mutations(structured):
+    class Session:
+        def __init__(self):
+            self.cursors = []
+            self.calls = []
+
+        async def list_tools(self, cursor=None):
+            self.cursors.append(cursor)
+            name = "lookup" if cursor is None else "save"
+            tool = SimpleNamespace(
+                name=name,
+                description=f"Notebook {name}",
+                inputSchema={"type": "object", "properties": {"id": {"type": "number"}}},
+            )
+            return SimpleNamespace(tools=[tool], nextCursor="second" if cursor is None else None)
+
+        async def call_tool(self, name, arguments):
+            self.calls.append((name, arguments))
+            if name == "lookup":
+                return SimpleNamespace(
+                    content=[SimpleNamespace(type="text", text='{"title": "Text result"}')],
+                    structuredContent={"title": "Structured result"} if structured else None,
+                    isError=False,
+                )
+            return SimpleNamespace(
+                content=[
+                    SimpleNamespace(type="text", text="Write rejected"),
+                    SimpleNamespace(type="text", text="Try a different ID"),
+                ],
+                structuredContent={"ignored": True},
+                isError=True,
+            )
+
+    async def scenario():
+        session, events = Session(), []
+        tools = await MCPTools.from_session(session)
+        assert session.cursors == [None, "second"]
+        assert tools.names() == ("lookup", "save")
+        view = Renderer(tools=tools, on_action=events.append)
+        try:
+            assert view.tool_descriptions[0]["inputSchema"]["properties"] == {"id": {"type": "number"}}
+            view.set_response(
+                'root = Stack([TextContent(details.title), TextContent(saved.status), '
+                'Button("Save", Action([@Run(saved), @ToAssistant("Saved")]))])\n'
+                'details = Query("lookup", {id: 4}, {title: "Loading"})\n'
+                'saved = Mutation("save", {id: 4})'
+            )
+            await view.wait_idle()
+            content, status, save = view.children[-1].children
+            assert ("Structured result" if structured else "Text result") in content.value
+            assert session.calls == [("lookup", {"id": 4})]
+            assert "idle" in status.value
+
+            save.click()
+            await view.wait_idle()
+            assert "error" in status.value
+            assert session.calls == [("lookup", {"id": 4}), ("save", {"id": 4})]
+            [error] = view.runtime.frame.errors
+            assert (error.source, error.code, error.tool_name) == (
+                "mutation", "mcp-tool-error", "save"
+            )
+            assert "Write rejected\nTry a different ID" in error.message
+            assert events == []
+        finally:
+            await view.aclose()
+
+    asyncio.run(scenario())
 
 
 def test_query_error_keeps_content_and_can_retry_after_tool_registration():

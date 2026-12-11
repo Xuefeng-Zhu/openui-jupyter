@@ -266,6 +266,23 @@ value changes.
 data = Query("query_sales", {where: {region: $region}, columns: ["product"], limit: 10}, {rows: []})
 ```
 
+### MCP tools
+
+Use `MCPTools` with an initialized Python MCP SDK session. Keep the session
+open while the renderer can send queries or mutations.
+
+```python
+from openui_jupyter.render import Renderer
+from openui_jupyter.tools import MCPTools
+
+tools = await MCPTools.from_session(session)
+view = Renderer(tools=tools)
+```
+
+The adapter includes discovered tool schemas in the prompt and prefers
+structured results when available. MCP-reported errors appear in the
+query or mutation diagnostics.
+
 ### Accessibility
 
 `FormControl` supplies the native label for single inputs such as text fields
