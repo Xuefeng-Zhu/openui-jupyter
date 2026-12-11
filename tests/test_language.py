@@ -132,6 +132,56 @@ def test_query_polling_reconciles_interval_without_changing_arguments(library):
     asyncio.run(scenario())
 
 
+def test_queries_share_active_requests_and_queue_one_refetch(library):
+    async def scenario():
+        calls = []
+        started, refetching = asyncio.Event(), asyncio.Event()
+        release, finish = asyncio.Event(), asyncio.Event()
+
+        async def fetch(args):
+            calls.append(args)
+            count = len(calls)
+            signal, gate = (started, release) if count == 1 else (refetching, finish)
+            signal.set()
+            await gate.wait()
+            return f"result {count}"
+
+        runtime = Runtime(library, tools={"fetch": fetch})
+        try:
+            runtime.load(
+                'root = Stack([Text(a), Text(b), Button("Refresh", @Run(b))])\n'
+                'a = Query("fetch", {one: 1, two: 2}, "default A")\n'
+                'b = Query("fetch", {two: 2, one: 1}, "default B")'
+            )
+            runtime.start()
+            await asyncio.wait_for(started.wait(), timeout=2)
+            a, b, button = runtime.frame.root.props["children"]
+            assert (a.props["text"], b.props["text"]) == ("default A", "default B")
+            assert runtime.query_status("a")["__openui_loading"]
+            assert not runtime.query_status("a")["__openui_refetching"]
+            await runtime.dispatch(button.props["action"])
+            await runtime.dispatch(button.props["action"])
+            await asyncio.sleep(0)
+            assert len(calls) == 1
+            release.set()
+            await asyncio.wait_for(refetching.wait(), timeout=2)
+            for name in ("a", "b"):
+                assert runtime.query_status(name)["__openui_refetching"]
+                assert not runtime.query_status(name)["__openui_loading"]
+            finish.set()
+            await runtime.wait_idle()
+            patched = runtime.apply_patch('b = Query("fetch", {two: 2, one: 1}, "new default")')
+            assert [node.props["text"] for node in patched.root.props["children"][:2]] == [
+                "result 2", "result 2",
+            ]
+            await runtime.wait_idle()
+            assert calls == [{"one": 1, "two": 2}] * 2
+        finally:
+            await runtime.aclose()
+
+    asyncio.run(scenario())
+
+
 def test_stale_results_cannot_overwrite_newer_query_results(library):
     async def scenario():
         started = asyncio.Event()

@@ -114,7 +114,7 @@ class Runtime:
         self._written = set(self._state)
         self._defaults: dict[str, Any] = {}
         provider = CallableTools(tools) if tools is None or isinstance(tools, Mapping) else tools
-        self._tools = ToolManager(provider, self._evaluator, self._render)
+        self._tools = ToolManager(provider, lambda: self._evaluator(live_queries=True), self._render)
         self._on_event = on_event
         self._event_tasks: set[asyncio.Future[Any]] = set()
         self._event_errors: tuple[OpenUIError, ...] = ()
@@ -289,17 +289,18 @@ class Runtime:
         self._tools.refresh()
         return self._render()
 
-    def _evaluator(self) -> Evaluator:
+    def _evaluator(self, *, live_queries: bool = False) -> Evaluator:
         query_values, mutations = self._tools.snapshot()
         program = self.program
         resolving: set[str] = set()
 
         def result(name: str) -> Any:
-            if name in query_values:
-                return query_values[name]
             stmt = program.statements[name]
             if stmt.kind == Kind.MUTATION:
                 return mutations.get(name, {"status": "idle", "data": None, "error": None})
+            value = self._tools.query_result(name) if live_queries else query_values.get(name, MISSING)
+            if value is not MISSING:
+                return deepcopy(value) if live_queries else value
             if name in resolving or not isinstance(stmt.value, Call) or len(stmt.value.args) < 3:
                 return None
             resolving.add(name)

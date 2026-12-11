@@ -7,12 +7,12 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from graphlib import TopologicalSorter
 from typing import Any, Protocol
 
 from .evaluation import Context, Evaluator
 from .model import ErrorSource, OpenUIError, Program
-from .schema import json_equal
 from .syntax import Call, Kind
 from .values import MISSING, number, string
 
@@ -52,15 +52,44 @@ class CallableTools:
         return await result if inspect.isawaitable(result) else result
 
 
+def _cache_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return (dict, frozenset((key, _cache_value(item)) for key, item in value.items()))
+    if isinstance(value, list):
+        return (list, tuple(map(_cache_value, value)))
+    if isinstance(value, float) and math.isnan(value):
+        return (float, "NaN")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return (float, value)
+    return (type(value), value)
+
+
+@dataclass(eq=False)
+class _Fetch:
+    tool: str
+    args: dict[str, Any]
+    result: Any = MISSING
+    task: asyncio.Task[None] | None = None
+    error: OpenUIError | None = None
+    needs_refetch: bool = False
+
+
 @dataclass
 class _Query:
     expr: Call
-    inputs: dict[str, Any] | None = None
-    result: Any = MISSING
-    task: asyncio.Task[None] | None = None
+    fetch: _Fetch | None = None
+    previous: Any = MISSING
     interval: float = 0
     timer: asyncio.TimerHandle | None = None
-    error: OpenUIError | None = None
+
+    @property
+    def result(self) -> Any:
+        return self.fetch.result if self.fetch and self.fetch.result is not MISSING else self.previous
+
+    def error(self, name: str) -> OpenUIError | None:
+        if self.fetch and self.fetch.error:
+            return replace(self.fetch.error, statement_id=name)
+        return None
 
     def cancel_timer(self) -> None:
         if self.timer is not None:
@@ -97,6 +126,8 @@ class ToolManager:
         self.publish = publish
         self.program = Program({}, None)
         self._queries: dict[str, _Query] = {}
+        self._fetches: dict[Any, _Fetch] = {}
+        self._query_order: tuple[str, ...] = ()
         self._mutations: dict[str, _Mutation] = {}
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: set[asyncio.Task[Any]] = set()
@@ -109,8 +140,9 @@ class ToolManager:
                 continue
             if statement.kind == Kind.QUERY:
                 former = self._queries.get(name)
-                if not former or former.expr != statement.value:
+                if former is None:
                     former = _Query(statement.value)
+                former.expr = statement.value
                 queries[name] = former
             elif statement.kind == Kind.MUTATION:
                 previous = self._mutations.get(name)
@@ -118,11 +150,18 @@ class ToolManager:
                     previous = _Mutation(statement.value)
                 mutations[name] = previous
         for name, query in self._queries.items():
-            if not program.final or queries.get(name) is not query:
-                self._cancel_query(query)
-                query.inputs = None
-                query.error = None
+            if not program.final or name not in queries:
+                query.cancel_timer()
+                query.fetch = None
+                query.previous = MISSING
         self._queries, self._mutations = queries, mutations
+        self._prune_fetches()
+        cyclic = program.cyclic_queries
+        order = {
+            name: deps - cyclic for name, deps in program.query_dependencies.items()
+            if name not in cyclic
+        }
+        self._query_order = tuple(TopologicalSorter(order).static_order())
 
     def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -142,8 +181,9 @@ class ToolManager:
     async def close(self) -> None:
         self._loop = None
         for query in self._queries.values():
-            self._cancel_query(query)
-            query.inputs = None
+            query.cancel_timer()
+            query.fetch = None
+        self._fetches.clear()
         for task in tuple(self._tasks):
             task.cancel()
         await self.wait_idle()
@@ -158,26 +198,29 @@ class ToolManager:
 
     def query_status(self, name: str) -> dict[str, Any]:
         query = self._queries[name]
+        fetching = query.fetch is not None and query.fetch.task is not None
+        error = query.error(name)
         return {
-            "__openui_loading": query.task is not None and query.result is MISSING,
-            "__openui_refetching": query.task is not None and query.result is not MISSING,
-            "__openui_errors": [query.error.as_dict()] if query.error else [],
+            "__openui_loading": fetching and query.result is MISSING,
+            "__openui_refetching": fetching and query.result is not MISSING,
+            "__openui_errors": [error.as_dict()] if error else [],
         }
+
+    def query_result(self, name: str) -> Any:
+        return self._queries[name].result
 
     def errors(self) -> tuple[OpenUIError, ...]:
         return tuple(
-            item.error
-            for item in (*self._queries.values(), *self._mutations.values())
-            if item.error
-        )
+            error for name, query in self._queries.items() if (error := query.error(name))
+        ) + tuple(item.error for item in self._mutations.values() if item.error)
 
     def retry_query(self, name: str) -> None:
         query = self._queries.get(name)
-        if query is not None and query.error is not None and query.task is None:
+        if query and query.fetch and query.fetch.error and query.fetch.task is None:
             self.refresh(force=name)
             self.publish()
 
-    def refresh(self, force: str | None = None) -> None:
+    def refresh(self, force: str | None = None, *, poll: bool = False) -> None:
         if (
             self._loop is None
             or self._loop.is_closed()
@@ -186,22 +229,32 @@ class ToolManager:
         ):
             return
         evaluator = self.evaluator()
-        for name, query in self._queries.items():
+        for name in self.program.cyclic_queries:
+            query = self._queries[name]
+            query.previous = MISSING
+            query.fetch = None
+            query.cancel_timer()
+        for name in self._query_order:
+            query = self._queries[name]
             deps = self.program.query_dependencies.get(name, ())
-            if name in self.program.cyclic_queries or any(
-                self._queries[dep].result is MISSING for dep in deps
-            ):
-                self._cancel_query(query)
-                query.inputs = None
+            if any(self._queries[dep].result is MISSING for dep in deps):
+                query.previous, query.fetch = query.result, None
+                query.cancel_timer()
                 continue
             tool, args = self._invocation(query.expr, name, evaluator)
             state_reads = self.program.query_state_reads.get(name, ())
-            inputs = {
-                "tool": tool,
-                "args": args,
-                "state": {key: evaluator.state.get(key) for key in state_reads},
-                "queries": {dep: self._queries[dep].result for dep in deps},
-            }
+            key = (
+                tool, _cache_value(args),
+                _cache_value({key: evaluator.state.get(key) for key in state_reads}),
+                _cache_value({dep: self._queries[dep].result for dep in deps}),
+            )
+            fetch = self._fetches.get(key)
+            fresh = fetch is None
+            if fetch is None:
+                fetch = self._fetches[key] = _Fetch(tool, deepcopy(args))
+            if query.fetch is not fetch:
+                query.previous, query.fetch = query.result, fetch
+                query.cancel_timer()
             interval = 0
             if len(query.expr.args) > 3:
                 interval = number(evaluator.value(query.expr.args[3], Context(name, stack=(name,))))
@@ -210,14 +263,14 @@ class ToolManager:
             if interval != query.interval:
                 query.cancel_timer()
                 query.interval = interval
-            if force != name and json_equal(inputs, query.inputs):
-                if query.task is None and query.timer is None and interval > 0:
-                    query.timer = self._loop.call_later(interval, self._refresh_one, name)
-                continue
-            self._cancel_query(query)
-            query.inputs = deepcopy(inputs)
-            query.task = self._loop.create_task(self._fetch(name, query, tool, args))
-            self._track(query.task)
+            if fetch.task is not None:
+                if force == name and not poll:
+                    fetch.needs_refetch = True
+            elif fresh or force == name:
+                self._begin_fetch(key, fetch)
+            if query.timer is None and interval > 0:
+                query.timer = self._loop.call_later(interval, self._refresh_one, name)
+        self._prune_fetches()
 
     async def run(self, name: str) -> bool:
         """Schedule a query or await a mutation and report whether the action may continue."""
@@ -254,12 +307,13 @@ class ToolManager:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
-    @staticmethod
-    def _cancel_query(query: _Query) -> None:
-        if query.task:
-            query.task.cancel()
-            query.task = None
-        query.cancel_timer()
+    def _prune_fetches(self) -> None:
+        active = {query.fetch for query in self._queries.values()}
+        for key, fetch in tuple(self._fetches.items()):
+            if fetch not in active:
+                del self._fetches[key]
+                if fetch.task:
+                    fetch.task.cancel()
 
     @staticmethod
     def _invocation(expr: Call, name: str, evaluator: Evaluator) -> tuple[str, dict[str, Any]]:
@@ -287,17 +341,26 @@ class ToolManager:
             code = exception.code if isinstance(exception, ToolCallError) else "tool-error"
             return None, OpenUIError(source, code, str(exception), name, tool_name=tool)
 
-    async def _fetch(self, name: str, query: _Query, tool: str, args: dict[str, Any]) -> None:
-        data, error = await self._call("query", name, tool, args)
-        if query.task is not asyncio.current_task() or self._queries.get(name) is not query:
+    def _begin_fetch(self, key: Any, fetch: _Fetch) -> None:
+        assert self._loop is not None
+        fetch.task = self._loop.create_task(self._fetch(key, fetch))
+        self._track(fetch.task)
+
+    async def _fetch(self, key: Any, fetch: _Fetch) -> None:
+        data, error = await self._call("query", "", fetch.tool, fetch.args)
+        if self._fetches.get(key) is not fetch:
             return
-        query.task = None
-        query.error = error
+        fetch.task = None
+        fetch.error = error
         if error is None:
-            query.result = data
+            fetch.result = data
+        if fetch.needs_refetch:
+            fetch.needs_refetch = False
+            self._begin_fetch(key, fetch)
         self.refresh()
         self.publish()
 
     def _refresh_one(self, name: str) -> None:
-        self.refresh(force=name)
+        self._queries[name].timer = None
+        self.refresh(force=name, poll=True)
         self.publish()
