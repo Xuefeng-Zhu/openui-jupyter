@@ -481,3 +481,32 @@ def test_fences_in_multiline_argument_are_text_in_batch_stream_and_patch(library
     assert runtime.load(expected).root.props["children"][0].props["text"] == body
     runtime.load('root = Stack([Text("old")])')
     assert runtime.apply_patch(source).root.props["children"][0].props["text"] == body
+
+
+def test_stream_compiles_only_the_changing_tail_until_finalization(library, monkeypatch):
+    from openui_jupyter.lang import parser
+
+    names = []
+    original = parser._Compiler.compile
+
+    def compile_(compiler, statement):
+        names.append(statement.name)
+        return original(compiler, statement)
+
+    monkeypatch.setattr(parser._Compiler, "compile", compile_)
+    source = 'root = Stack([Text(shared), tail])\nshared = "before"\n'
+    source += "".join(f'fixed{i} = Text("{i}")\n' for i in range(100))
+    stream = StreamingParser(library)
+    stream.push(source + 'tail = Text("')
+    names.clear()
+    for char in "x" * 25:
+        stream.push(char)
+    assert names == ["tail"] * 25
+    update = 'x" )\nshared = "after"\n'
+    frame = Runtime(library).load(stream.push(update))
+    assert frame.root.props["children"][0].props["text"] == "after"
+    assert stream.end() == parse(source + 'tail = Text("' + "x" * 25 + update, library)
+    stream.push(source + 'tail = Text("raw")\n')
+    fenced = '```openui\nroot = Stack([Text("fenced")])\n```'
+    assert stream.push(fenced).statements.keys() == {"root"}
+    assert stream.end() == parse(source + 'tail = Text("raw")\n' + fenced, library)

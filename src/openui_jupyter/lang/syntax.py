@@ -90,6 +90,13 @@ def _fence_state(line: str, quote: str, depth: int) -> tuple[str, int]:
 
 def prepare(source: str, *, final: bool = True) -> str:
     """Mask framing and comments while retaining offsets into the response."""
+    if "```" not in source:
+        parts: list[str] = []
+        last = 0
+        for start, end in _content_spans(source, final=final):
+            parts.extend((_blank(source[last:start]), source[start:end]))
+            last = end
+        return _strip_comments("".join(parts))
     blocks: list[list[tuple[int, str]]] = []
     outside: list[tuple[int, str]] = []
     block: list[tuple[int, str]] | None = None
@@ -137,7 +144,7 @@ def prepare(source: str, *, final: bool = True) -> str:
         chosen = outside
     else:
         chosen = fenced or outside
-    parts: list[str] = []
+    parts = []
     start = 0
     for offset, line in chosen:
         parts.extend((_blank(source[start:offset]), line))

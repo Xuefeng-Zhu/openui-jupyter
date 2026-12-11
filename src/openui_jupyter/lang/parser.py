@@ -502,6 +502,8 @@ def _program(
     incomplete: bool,
     has_text: bool,
     diagnostics: tuple[ParseDiagnostic, ...],
+    compile_cache: dict[str, tuple[Statement, Statement, tuple[OpenUIError, ...]]],
+    stable: Mapping[str, Statement],
 ) -> Program:
     entry = (
         "root"
@@ -539,13 +541,21 @@ def _program(
     for group in _cycle_groups(query_deps):
         cyclic_queries.update(group)
         errors.append(OpenUIError("parser", "query-cycle", ", ".join(group), group[0], "Query"))
-    compiler = _Compiler(library, final, errors)
+    compiler = _Compiler(library, final, [])
     compiled: dict[str, Statement] = {}
     for name, statement in statements.items():
-        if name in reached:
-            compiled[name] = compiler.compile(statement)
+        cached = None if final else compile_cache.get(name)
+        if cached is not None and cached[0] is statement:
+            _, result, issues = cached
         else:
-            compiled[name] = _Compiler(library, final, []).compile(statement)
+            result = compiler.compile(statement)
+            issues = tuple(compiler.errors)
+            compiler.errors.clear()
+            if not final and stable.get(name) is statement:
+                compile_cache[name] = (statement, result, issues)
+        compiled[name] = result
+        if name in reached:
+            errors.extend(issues)
     if final and not statements and has_text:
         errors.append(OpenUIError("parser", "parse-failed", "No statements in the response"))
     elif final and entry is None:
@@ -584,6 +594,7 @@ class StreamingParser:
         self._source = ""
         self._prefix = ""
         self._statements: dict[str, Statement] = {}
+        self._compile_cache: dict[str, tuple[Statement, Statement, tuple[OpenUIError, ...]]] = {}
         self._rejected: list[Rejection] = []
         self._finished: Program | None = None
 
@@ -592,6 +603,7 @@ class StreamingParser:
             self._finished = None
             self._source = self._prefix = ""
             self._statements.clear()
+            self._compile_cache.clear()
             self._rejected.clear()
         self._source += chunk
         try:
@@ -603,6 +615,7 @@ class StreamingParser:
             if not source.startswith(self._prefix) or (offset and suffix.lstrip().startswith("?")):
                 self._prefix = ""
                 self._statements.clear()
+                self._compile_cache.clear()
                 self._rejected.clear()
                 offset, suffix = 0, source
             frame = scan(suffix, self._unprefixed, final=final)
@@ -624,6 +637,8 @@ class StreamingParser:
                 incomplete=frame.incomplete,
                 has_text=bool(source.strip()),
                 diagnostics=self._diagnostics(rejected),
+                compile_cache=self._compile_cache,
+                stable=self._statements,
             )
         except RecursionError:
             result = Program(
@@ -633,6 +648,7 @@ class StreamingParser:
                 final=final,
             )
         if final:
+            self._compile_cache.clear()
             self._finished = result
         return result
 
