@@ -190,6 +190,29 @@ def test_memoized_factory_reuses_widgets_and_keeps_binding_and_click_callbacks()
         view.close()
 
 
+def test_memoized_subtree_distinguishes_boolean_and_numeric_props():
+    library = Library()
+
+    @library.component(
+        "KindLabel", params={"type": "object", "properties": {"value": {}}}, memoize=True,
+    )
+    def label(ctx, props):
+        widget = ctx.widget(widgets.Label)
+        widget.value = type(props["value"]).__name__
+        return widget
+
+    view = Renderer(library)
+    try:
+        view.set_response('root = Stack([Card([KindLabel($value)])])\n$value = 1')
+        widget = view.children[-1].children[0].children[0]
+        assert widget.value == "int"
+        view.runtime.set_state("$value", True)
+        assert view.children[-1].children[0].children[0] is widget
+        assert widget.value == "bool"
+    finally:
+        view.close()
+
+
 def test_failed_factory_keeps_its_last_widget_while_siblings_advance():
     library = Library()
     failed_widgets = []

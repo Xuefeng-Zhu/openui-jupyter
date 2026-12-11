@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, suppress
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass
 from html import escape
 from itertools import zip_longest
 from typing import Any, Literal, TypeVar
@@ -39,7 +39,6 @@ from .lang import (
 from .lang.evaluation import Function
 from .lang.model import Program
 from .lang.runtime import Frame
-from .lang.schema import json_equal
 from .lang.values import string
 from .library import ComponentFactory, Library, library_spec
 from .tools import NotebookTools, Tools
@@ -62,6 +61,25 @@ def _cell_text(value: Any) -> str:
     if isinstance(value, (list, tuple)):
         return " ".join(map(_cell_text, value))
     return escape(string(value))
+
+
+def _same_render_value(left: Any, right: Any) -> bool:
+    if left is right:
+        return True
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(
+            _same_render_value(value, right[key]) for key, value in left.items()
+        )
+    if isinstance(left, (list, tuple)):
+        return len(left) == len(right) and all(map(_same_render_value, left, right))
+    if is_dataclass(left) and not isinstance(left, type):
+        return all(
+            _same_render_value(getattr(left, attr.name), getattr(right, attr.name))
+            for attr in fields(left)
+        )
+    return left == right
 
 
 @dataclass
@@ -696,9 +714,9 @@ class Renderer(widgets.VBox):
         context = (self._response_generation, self.runtime.program.final, form, field_label)
         former = self._painted.pop(path, None)
         if (
-            former is not None and former.context == context and former.node == node
+            former is not None and former.context == context and _same_render_value(former.node, node)
             and all(
-                json_equal(self.runtime.read_field(field, form=scope), value)
+                _same_render_value(self.runtime.read_field(field, form=scope), value)
                 for field, scope, value in former.reads
             )
         ):
