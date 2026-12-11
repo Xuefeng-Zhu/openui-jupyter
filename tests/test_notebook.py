@@ -11,7 +11,7 @@ import pandas as pd
 import pytest
 
 from openui_jupyter.chat import Chat
-from openui_jupyter.lang import CallableTools
+from openui_jupyter.lang import CallableTools, serialize
 from openui_jupyter.llm import LLM
 from openui_jupyter.render import Renderer
 
@@ -108,6 +108,41 @@ def test_complete_state_reference_survives_a_provisional_reference_to_the_same_k
         assert view.runtime.state == {"$d": None}
         view.end()
         assert view.runtime.state == {"$d": None, "$days": None}
+    finally:
+        view.close()
+
+
+def test_explicit_input_binding_transforms_writes_and_updates_dependent_heading():
+    view = Renderer()
+    try:
+        view.set_response(
+            'root = Stack([Input("transform", null, "text", null, $count = $value + $suffix), '
+            'Input("plain", null, "text", null, $count), TextContent($count)])\n'
+            '$count = "before"\n$suffix = "!"'
+        )
+        transformed, plain = descendants(view, widgets.Text)
+        heading = view.children[-1].children[-1]
+        assert transformed.value == plain.value == "before"
+
+        transformed.value = "after"
+        assert view.runtime.state == {"$count": "after!", "$suffix": "!"}
+        assert plain.value == "after!"
+        assert "after!" in heading.value
+
+        plain.value = "unchanged"
+        assert view.runtime.state["$count"] == "unchanged"
+        assert transformed.value == "unchanged"
+        assert "unchanged" in heading.value
+
+        view.runtime.set_state("$suffix", "?")
+        transformed.value = "again"
+        assert view.runtime.state["$count"] == "again?"
+        assert "again?" in heading.value
+
+        saved = serialize(view.runtime.frame.root, view.library, state=view.runtime.state)
+        view.set_response(saved)
+        transformed.value = "restored"
+        assert view.runtime.state["$count"] == "restored?"
     finally:
         view.close()
 

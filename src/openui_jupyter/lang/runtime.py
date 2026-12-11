@@ -259,6 +259,17 @@ class Runtime:
             raise ValueError("OpenUI state keys start with $")
         return self._write({name: value})
 
+    def write_binding(self, binding: Binding, value: Any) -> Frame:
+        """Write a field value, evaluating the binding's transform if present."""
+        return self._assign_state(binding.name, binding.write_value(value))
+
+    def _assign_state(self, name: str, value: Any) -> Frame:
+        if isinstance(value, Deferred):
+            evaluator = self._evaluator()
+            value = evaluator.deferred(value)
+            self._event_errors = tuple(evaluator.errors)
+        return self.set_state(name, None if value is MISSING else value)
+
     def reset_state(self, *names: str) -> Frame:
         """Restore the declarations' defaults for the given keys."""
         self._written.difference_update(names)
@@ -361,7 +372,7 @@ class Runtime:
         """Store a native field edit and update its binding, if it has one."""
         self.validate_form([field], form=form, partial=True, override={field.name: value})
         if isinstance(field.value, Binding):
-            return self.set_state(field.value.name, value)
+            return self.write_binding(field.value, value)
         fields = self._forms.setdefault(form, {})
         fields[field.name] = {"value": deepcopy(value), "componentType": field.component_type}
         return self._render()
@@ -424,10 +435,7 @@ class Runtime:
         for step in action.steps:
             args = step.args
             if step.name == "Set":
-                evaluator = self._evaluator()
-                value = evaluator.deferred(args[1]) if isinstance(args[1], Deferred) else args[1]
-                self._event_errors = tuple(evaluator.errors)
-                self.set_state(args[0], None if value is MISSING else value)
+                self._assign_state(args[0], args[1])
             elif step.name == "Reset":
                 self.reset_state(*args)
             elif step.name == "Run":

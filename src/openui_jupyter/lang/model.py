@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from .syntax import Expr, ParseDiagnostic, Statement
@@ -60,6 +60,13 @@ class Binding:
     """A bindable component prop. A renderer reads and writes its state key."""
 
     name: str
+    transform: Deferred | None = None
+
+    def write_value(self, value: Any) -> Any:
+        """Supply the field value to an explicit binding's write expression."""
+        if self.transform is None:
+            return value
+        return replace(self.transform, locals={**self.transform.locals, "$value": value})
 
 
 @dataclass(frozen=True)

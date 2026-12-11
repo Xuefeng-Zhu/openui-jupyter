@@ -386,7 +386,7 @@ def render_component(
             content = view._children((*path, "content"), props.get("children"), form)
             dismiss = ()
             if isinstance(binding := props.get("open"), Binding):
-                action = Action((ActionStep("Set", (binding.name, False)),))
+                action = Action((ActionStep("Set", (binding.name, binding.write_value(False))),))
                 dismiss = (
                     view._button(
                         (*path, "close"),

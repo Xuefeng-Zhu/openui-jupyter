@@ -43,7 +43,7 @@ def references(expr: Expr, locals_: frozenset[str] = frozenset()) -> Iterator[st
             yield expr.name
     elif isinstance(expr, Assign):
         yield expr.name
-        yield from references(expr.value, locals_)
+        yield from references(expr.value, locals_ | {"$value"})
     elif isinstance(expr, Call):
         for index, arg in enumerate(expr.args):
             scope = locals_

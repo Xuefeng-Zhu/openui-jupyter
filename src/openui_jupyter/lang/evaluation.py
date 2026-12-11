@@ -220,11 +220,15 @@ class Evaluator:
             key = parameter.name
             prop_ctx = ctx.child(key)
             prop = source.get(key)
-            if key in signature.bindable and (
-                (isinstance(prop, Ref) and prop.name.startswith("$")) or isinstance(prop, Assign)
-            ):
-                props[key] = Binding(prop.name)
-                continue
+            if key in signature.bindable:
+                if isinstance(prop, Assign):
+                    locals_ = {name: value for name, value in ctx.locals.items() if name != "$value"}
+                    transform = Deferred(prop.value, ctx.statement_id, locals_, ctx.stack)
+                    props[key] = Binding(prop.name, transform)
+                    continue
+                if isinstance(prop, Ref) and prop.name.startswith("$"):
+                    props[key] = Binding(prop.name)
+                    continue
             value = MISSING
             if prop is not None:
                 schema = parameter.schema

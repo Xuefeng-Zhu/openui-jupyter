@@ -178,7 +178,7 @@ class Renderer(widgets.VBox):
         self._updating = False
         self._loop: asyncio.AbstractEventLoop | None = None
         self._actions: set[asyncio.Task[None]] = set()
-        self._dismissals: dict[_Path, asyncio.TimerHandle] = {}
+        self._dismissals: dict[_Path, tuple[Binding, asyncio.TimerHandle]] = {}
         self._content: tuple[widgets.Widget, ...] = ()
         self._last_drawn: Frame | None = None
         self._status = widgets.VBox()
@@ -343,7 +343,7 @@ class Renderer(widgets.VBox):
             self._clicks.clear()
             self._action_handlers.clear()
             self._error_handlers.clear()
-            for timer in self._dismissals.values():
+            for _, timer in self._dismissals.values():
                 timer.cancel()
             self._dismissals.clear()
             self.children = ()
@@ -515,12 +515,17 @@ class Renderer(widgets.VBox):
                 yield value, (*path, index)
 
     def _cancel_dismissal(self, path: _Path) -> None:
-        if timer := self._dismissals.pop(path, None):
-            timer.cancel()
+        if dismissal := self._dismissals.pop(path, None):
+            dismissal[1].cancel()
 
     def _dismiss_later(self, path: _Path, binding: Binding) -> None:
-        if path in self._dismissals or not self.runtime.program.final:
+        if not self.runtime.program.final:
+            self._cancel_dismissal(path)
             return
+        previous = self._dismissals.get(path)
+        if previous is not None and previous[0] == binding:
+            return
+        self._cancel_dismissal(path)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -528,9 +533,9 @@ class Renderer(widgets.VBox):
 
         def dismiss() -> None:
             self._dismissals.pop(path, None)
-            self.runtime.set_state(binding.name, False)
+            self.runtime.write_binding(binding, False)
 
-        self._dismissals[path] = loop.call_later(3, dismiss)
+        self._dismissals[path] = (binding, loop.call_later(3, dismiss))
 
     def _children(
         self, path: _Path, values: Any, form: str | None, *, field_label: FieldLabel | None = None,

@@ -52,6 +52,8 @@ def serialize(
                     return name
             return call
         if isinstance(item, Binding):
+            if item.transform is not None:
+                return f"{item.name} = {value(item.transform)}"
             return item.name
         if isinstance(item, Deferred):
             return expression(item.expr, item.locals)
