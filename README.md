@@ -293,7 +293,7 @@ order. JupyterLab can drop keyboard focus when a new sibling is prepended.
 Pytest skips the replay when JupyterLab, Playwright, or Chromium is unavailable.
 
 ```bash
-python -m pip install jupyterlab ipykernel playwright
+python -m pip install jupyterlab ipykernel playwright pytest
 python -m playwright install chromium
 python -m pytest -q -m browser tests
 ```

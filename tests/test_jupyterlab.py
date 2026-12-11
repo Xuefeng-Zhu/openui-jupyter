@@ -94,6 +94,7 @@ def lab_url(tmp_path):
     env = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
     env["JUPYTER_RUNTIME_DIR"] = str(runtime)
     env["JUPYTERLAB_SETTINGS_DIR"] = str(settings)
+    env["JUPYTERLAB_WORKSPACES_DIR"] = str(tmp_path / "workspaces")
     with log_path.open("w") as log:
         process = subprocess.Popen(
             [
@@ -107,6 +108,7 @@ def lab_url(tmp_path):
                 f"--ServerApp.root_dir={tmp_path}",
                 f"--IdentityProvider.token={token}",
                 "--LabApp.extension_manager=readonly",
+                "--LabApp.expose_app_in_browser=True",
             ],
             cwd=tmp_path,
             env=env,
@@ -114,7 +116,7 @@ def lab_url(tmp_path):
             stderr=subprocess.STDOUT,
         )
         try:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + 60
             while process.poll() is None and time.monotonic() < deadline:
                 try:
                     with opener.open(status, timeout=1) as response:
@@ -153,6 +155,15 @@ def chromium_page():
 def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, lab_url):
     page, expect = chromium_page
     page.goto(lab_url)
+    page.wait_for_function(
+        """() => {
+            const context = window.jupyterapp?.shell.currentWidget?.sessionContext;
+            const kernel = context?.session?.kernel;
+            return context?.path === "replay.ipynb" && context.isReady &&
+                kernel?.connectionStatus === "connected" && kernel.status === "idle";
+        }""",
+        timeout=60_000,
+    )
     editor = page.locator(".jp-CodeCell .jp-InputArea-editor").first
     editor.click()
     page.keyboard.press("Control+Enter")

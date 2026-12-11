@@ -58,3 +58,27 @@ jobs:
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
               output.write(report + "\n")
           PY
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install JupyterLab and Chromium
+        run: |
+          python -m pip install ".[render]" jupyterlab ipykernel playwright pytest
+          python -m playwright install --with-deps chromium
+      - name: Replay the notebook in Chromium
+        run: |
+          python -m pytest -q -m browser tests/test_jupyterlab.py --junitxml=browser-results.xml
+          python - <<'PY'
+          from xml.etree import ElementTree
+
+          cases = ElementTree.parse("browser-results.xml").findall(".//testcase")
+          if not cases or any(case.find("skipped") is not None for case in cases):
+              raise SystemExit("The JupyterLab browser replay must run in CI")
+          PY
