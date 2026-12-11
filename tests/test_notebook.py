@@ -226,6 +226,23 @@ def test_legacy_assignment_in_non_bindable_prop_reads_current_state():
         view.close()
 
 
+def test_matplotlib_chart_repaints_when_empty_data_returns():
+    pytest.importorskip("matplotlib")
+    view = Renderer()
+    try:
+        view.set_response('root = RadialChart(["A"], $values)\n$values = [4]')
+        chart, = descendants(view, widgets.Output)
+        assert len(chart.outputs) == 1
+        view.runtime.set_state("$values", [])
+        assert chart.outputs == ()
+        view.runtime.set_state("$values", [4])
+        assert tuple(descendants(view, widgets.Output)) == (chart,)
+        [output] = chart.outputs
+        assert "image/png" in output["data"]
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [

@@ -241,6 +241,7 @@ def _render_matplotlib(view: Renderer, path: _Path, chart: _Chart) -> widgets.Ou
         return output
     if not chart.series:
         output.outputs = ()
+        output._openui_chart = chart
         return output
 
     from matplotlib.backends.backend_agg import FigureCanvasAgg
