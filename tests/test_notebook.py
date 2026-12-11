@@ -286,6 +286,24 @@ def test_required_checkbox_group_needs_a_selection_on_submit():
         view.close()
 
 
+def test_renderer_reports_final_rejected_statement_range_and_recovery():
+    seen = []
+    view = Renderer(on_error=seen.append)
+    try:
+        view.push('root = TextContent("OK")\n  broken = 1 +')
+        assert seen == []
+        view.end()
+        [(error,)] = seen
+        assert error.code == "rejected-statement"
+        assert error.as_dict()["range"] == {
+            "start": {"line": 2, "column": 3}, "end": {"line": 2, "column": 15},
+        }
+        view.set_response('root = TextContent("Recovered")')
+        assert seen[-1] == ()
+    finally:
+        view.close()
+
+
 def test_renderer_snapshot_restores_first_query_and_scoped_fields():
     calls, changes, events = [], [], []
     source = (

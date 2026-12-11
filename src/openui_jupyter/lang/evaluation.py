@@ -19,7 +19,7 @@ from .model import (
     OpenUIError,
     Pending,
 )
-from .parser import path_at, value_matches
+from .parser import actual_type, expected_type, path_at, value_matches
 from .schema import ACTIONS, BUILTINS, LibrarySpec, Parameter, Schema, Signature, alternatives
 from .syntax import (
     Access,
@@ -77,7 +77,10 @@ class Evaluator:
         self.keep_pending = keep_pending and not final
         self.errors: list[OpenUIError] = []
 
-    def error(self, ctx: Context, message: str, *, hint: str | None = None) -> None:
+    def error(
+        self, ctx: Context, message: str, *, hint: str | None = None,
+        expected: str | None = None, actual: str | None = None,
+    ) -> None:
         if self.final:
             self.errors.append(
                 OpenUIError(
@@ -88,6 +91,8 @@ class Evaluator:
                     ctx.component,
                     ctx.path or None,
                     hint,
+                    expected=expected,
+                    actual=actual,
                 )
             )
 
@@ -181,7 +186,11 @@ class Evaluator:
                 return filtered, any(bad for _, bad in recovered)
         elif value_matches(value, schema, self.library, final=self.final):
             return value, False
-        self.error(ctx, f"Value does not match the schema for {ctx.path or 'the return value'}")
+        expected, actual = expected_type(schema), actual_type(value)
+        self.error(
+            ctx, f"{ctx.path or 'Return value'} expects {expected}, got {actual}",
+            expected=expected, actual=actual,
+        )
         return MISSING, True
 
     def _parameter(

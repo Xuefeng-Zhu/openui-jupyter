@@ -23,9 +23,12 @@ class OpenUIError:
     tool_name: str | None = None
     severity: str | None = None
     component_id: str | None = None
+    expected: str | None = None
+    actual: str | None = None
+    source_range: tuple[int, int, int, int] | None = None
 
-    def as_dict(self) -> dict[str, str]:
-        fields = {
+    def as_dict(self) -> dict[str, Any]:
+        fields: dict[str, Any] = {
             "source": self.source,
             "code": self.code,
             "message": self.message,
@@ -36,7 +39,15 @@ class OpenUIError:
             "toolName": self.tool_name,
             "severity": self.severity,
             "componentId": self.component_id,
+            "expected": self.expected,
+            "actual": self.actual,
         }
+        if self.source_range:
+            line, column, end_line, end_column = self.source_range
+            fields["range"] = {
+                "start": {"line": line, "column": column},
+                "end": {"line": end_line, "column": end_column},
+            }
         return {name: value for name, value in fields.items() if value is not None}
 
 

@@ -9,7 +9,17 @@ from dataclasses import replace
 from typing import Any
 
 from .model import Action, Component, Discard, Element, OpenUIError, Program
-from .schema import ACTIONS, BUILTINS, LibrarySpec, Schema, Signature, alternatives, scalar_matches
+from .schema import (
+    ACTIONS,
+    BUILTINS,
+    LibrarySpec,
+    Schema,
+    Signature,
+    alternatives,
+    json_type,
+    ref_name,
+    scalar_matches,
+)
 from .syntax import (
     Access,
     Array,
@@ -200,6 +210,27 @@ def _contains_action(value: Any) -> bool:
     )
 
 
+def expected_type(schema: Schema) -> str:
+    if name := ref_name(schema):
+        return name
+    if options := alternatives(schema):
+        return " or ".join(map(expected_type, options))
+    if "enum" in schema:
+        return "one of " + repr(schema["enum"])
+    if "const" in schema:
+        return repr(schema["const"])
+    kind = schema.get("type") or "value matching the schema"
+    return " or ".join(kind) if isinstance(kind, list) else kind
+
+
+def actual_type(value: Any) -> str:
+    if isinstance(value, Element):
+        return value.type
+    if isinstance(value, Action):
+        return "Action"
+    return json_type(value) or type(value).__name__
+
+
 def value_matches(value: Any, schema: Schema, library: LibrarySpec, *, final: bool) -> bool:
     """Check a runtime value, including nested data and the language's special slots."""
     schema = library.data_schema(schema)
@@ -253,7 +284,8 @@ class _Compiler:
         self.component_index = 0
 
     def report(
-        self, code: str, name: str, path: str = "", signature: Signature | None = None
+        self, code: str, name: str, path: str = "", signature: Signature | None = None,
+        *, expected: str | None = None, actual: str | None = None,
     ) -> None:
         available = (
             self.library.components
@@ -264,15 +296,20 @@ class _Compiler:
         )
         hint = signature.hint(name) if signature else ", ".join(available)
         detail = f" for {path}" if path else ""
+        message = f"{name}: {code.replace('-', ' ')}{detail}"
+        if expected is not None:
+            message = f"{name}: {path} expects {expected}, got {actual}"
         self.errors.append(
             OpenUIError(
                 "parser",
                 code,
-                f"{name}: {code.replace('-', ' ')}{detail}",
+                message,
                 self.statement,
                 name,
                 path or None,
                 hint or None,
+                expected=expected,
+                actual=actual,
             )
         )
 
@@ -303,7 +340,10 @@ class _Compiler:
             return expr, False
 
         def mismatch() -> tuple[Expr, bool]:
-            self.report("type-mismatch", name, path, signature)
+            self.report(
+                "type-mismatch", name, path, signature,
+                expected=expected_type(schema), actual=actual_type(value),
+            )
             return Discard(expr), True
 
         slot = self.library.slot(schema)

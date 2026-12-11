@@ -338,6 +338,7 @@ def test_nested_literal_schema_argument_errors_are_reported_at_parse_time():
     assert [(error.source, error.code, error.path) for error in program.errors] == [
         ("parser", "type-mismatch", "/data/label")
     ]
+    assert (program.errors[0].expected, program.errors[0].actual) == ("string", "number")
     assert Runtime(library).load(program).root.props == {}
 
 

@@ -337,6 +337,17 @@ class Runtime:
         program = self.program
         evaluator = self._evaluator()
         errors = list(program.errors)
+        if program.final:
+            for diagnostic in program.diagnostics:
+                lines = diagnostic.statement.split("\n")
+                end_column = (diagnostic.column if len(lines) == 1 else 1) + len(lines[-1])
+                errors.append(OpenUIError(
+                    "parser", "rejected-statement", diagnostic.reason,
+                    source_range=(
+                        diagnostic.line, diagnostic.column,
+                        diagnostic.line + len(lines) - 1, end_column,
+                    ),
+                ))
         root = None
         if program.entry is not None:
             entry = program.statements[program.entry]
