@@ -38,7 +38,8 @@ def path_at(path: str, name: str | int) -> str:
 def references(expr: Expr, locals_: frozenset[str] = frozenset()) -> Iterator[str]:
     """Yield free references, respecting the scope of an inline @Each template."""
     if isinstance(expr, Ref):
-        if expr.name not in locals_:
+        # A state token at the stream boundary may still be growing.
+        if not expr.provisional and expr.name not in locals_:
             yield expr.name
     elif isinstance(expr, Assign):
         yield expr.name
@@ -55,6 +56,7 @@ def references(expr: Expr, locals_: frozenset[str] = frozenset()) -> Iterator[st
                 and expr.name == "Run"
                 and index == 0
                 and isinstance(arg, Ref)
+                and not arg.provisional
                 and arg.name.startswith("$")
             ):
                 # @Run names a tool statement even if its id starts with $.

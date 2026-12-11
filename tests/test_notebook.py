@@ -68,6 +68,50 @@ def test_rejected_custom_button_actions_are_inert(library):
         view.close()
 
 
+@pytest.mark.parametrize("declared_prefix", ["", "$d = 3\n"])
+def test_streamed_state_identifier_splits_match_batch_in_store_and_event(declared_prefix):
+    before = declared_prefix + 'root = Stack([Button("Send"), TextContent("" + '
+    identifier = "$days"
+    after = ")])\n$days = 7"
+    events = []
+    with_batch = Renderer(on_action=events.append)
+    try:
+        with_batch.set_response(before + identifier + after)
+        next(descendants(with_batch, widgets.Button)).click()
+        [expected_event] = events
+        expected_state = with_batch.runtime.state
+        assert expected_state == ({"$d": 3, "$days": 7} if declared_prefix else {"$days": 7})
+    finally:
+        with_batch.close()
+
+    for split in range(len(identifier) + 1):
+        events.clear()
+        view = Renderer(on_action=events.append)
+        try:
+            view.push(before + identifier[:split])
+            assert view.runtime.state == ({"$d": 3} if declared_prefix else {})
+            view.push(identifier[split:] + after)
+            view.end()
+            assert view.runtime.state == expected_state
+            next(descendants(view, widgets.Button)).click()
+            assert events == [expected_event]
+        finally:
+            view.close()
+
+
+def test_complete_state_reference_survives_a_provisional_reference_to_the_same_key():
+    view = Renderer()
+    try:
+        view.push('root = TextContent("" + $d + $d')
+        assert view.runtime.state == {"$d": None}
+        view.push("ays")
+        assert view.runtime.state == {"$d": None}
+        view.end()
+        assert view.runtime.state == {"$d": None, "$days": None}
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [

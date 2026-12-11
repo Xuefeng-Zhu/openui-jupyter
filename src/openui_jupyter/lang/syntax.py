@@ -280,6 +280,7 @@ class Literal(Expr):
 @dataclass(frozen=True)
 class Ref(Expr):
     name: str
+    provisional: bool = False
 
 
 @dataclass(frozen=True)
@@ -377,11 +378,14 @@ def _key(token: Token, source: str) -> str:
 
 
 class _Expressions:
-    def __init__(self, tokens: list[Token], source: str, unprefixed: frozenset[str]):
+    def __init__(
+        self, tokens: list[Token], source: str, unprefixed: frozenset[str], provisional: bool
+    ):
         self.tokens = [token for token in tokens if token.kind != "\n"]
         self.source = source
         self.index = 0
         self.unprefixed = unprefixed
+        self.provisional = provisional
 
     def peek(self) -> str:
         return self.tokens[self.index].kind if self.index < len(self.tokens) else ""
@@ -456,17 +460,20 @@ class _Expressions:
                 if kind == "function" or (name[0].isupper() and name not in self.unprefixed):
                     return Call(name, args, kind == "function")
             if kind != "function":
-                return Ref(name)
+                growing = self.provisional and kind == "state" and token.end == len(self.source)
+                return Ref(name, provisional=growing)
         if kind == "function":
             raise _SyntaxError("Expected function arguments in parentheses")
         raise _SyntaxError(f"Expected an expression, found {kind!r}")
 
 
-def _statement(tokens: list[Token], source: str, end: int, unprefixed: frozenset[str]) -> Statement:
+def _statement(
+    tokens: list[Token], source: str, end: int, unprefixed: frozenset[str], *, provisional: bool
+) -> Statement:
     if len(tokens) < 2 or tokens[0].kind not in ("name", "state") or tokens[1].kind != "=":
         raise _SyntaxError("Expected a statement of the form name = expression")
     name = str(tokens[0].value)
-    expressions = _Expressions(tokens[2:], source, unprefixed)
+    expressions = _Expressions(tokens[2:], source, unprefixed, provisional)
     value = expressions.expression()
     if extra := expressions.peek():
         raise _SyntaxError(f"Unexpected token {extra!r} after expression")
@@ -508,7 +515,9 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool =
             return None
         if reason is None:
             try:
-                return _statement(line, source, end, unprefixed)
+                return _statement(
+                    line, source, end, unprefixed, provisional=not final and end == len(source)
+                )
             except _SyntaxError as error:
                 reason = str(error)
         rejected.append(Rejection(start.start(1), end, reason))
