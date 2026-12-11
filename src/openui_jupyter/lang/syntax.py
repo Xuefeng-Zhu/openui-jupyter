@@ -457,6 +457,11 @@ class _Expressions:
                 return Assign(name, self.expression())
             if self.accept("("):
                 args = self.sequence(")")
+                if kind == "function" and name == "Each" and len(args) >= 2:
+                    variable = args[1]
+                    # Both spellings declare the same local name in the template.
+                    if isinstance(variable, Ref) and not variable.name.startswith("$"):
+                        args = (args[0], Literal(variable.name), *args[2:])
                 if kind == "function" or (name[0].isupper() and name not in self.unprefixed):
                     return Call(name, args, kind == "function")
             if kind != "function":

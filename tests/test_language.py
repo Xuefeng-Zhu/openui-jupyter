@@ -2,6 +2,8 @@
 
 import asyncio
 
+import pytest
+
 from openui_jupyter.lang import Runtime, StreamingParser, merge, parse
 
 
@@ -115,19 +117,32 @@ def test_query_cycle_keeps_defaults_and_does_not_call_tools(library):
     asyncio.run(scenario())
 
 
-def test_each_action_captures_item_and_reads_live_state(library):
+@pytest.mark.parametrize("iterator", ["item", '"item"'])
+def test_each_action_captures_item_and_reads_live_state(library, iterator):
     async def scenario():
         runtime = Runtime(library)
         runtime.load(
-            '$prefix = "a"\nroot = Stack(@Each(["x", "y"], "item", '
+            f'$prefix = "a"\nroot = Stack(@Each(["x", "y"], {iterator}, '
             "Button(item, @Set($picked, $prefix + item))))"
         )
+        assert not runtime.program.unresolved
+        assert [row.props["label"] for row in runtime.frame.root.props["children"]] == ["x", "y"]
         runtime.set_state("$prefix", "b")
         action = runtime.frame.root.props["children"][1].props["action"]
         await runtime.dispatch(action)
         assert runtime.state["$picked"] == "by"
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("iterator", ["item", '"item"'])
+def test_each_iterator_shadows_query_names_only_in_its_template(library, iterator):
+    program = parse(
+        'root = Stack([])\nitem = Query("ignored", {}, 0)\nsource = Query("source", {}, [])\n'
+        f'rows = Query("rows", {{rows: @Each(source, {iterator}, item + 1)}}, [])',
+        library,
+    )
+    assert program.query_dependencies["rows"] == {"source"}
 
 
 def test_edits_keep_written_state_and_last_good_query_data_on_error(library):
