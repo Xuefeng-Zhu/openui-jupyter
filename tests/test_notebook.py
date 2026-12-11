@@ -10,6 +10,7 @@ import ipywidgets as widgets
 import pandas as pd
 import pytest
 
+from openui_jupyter import render
 from openui_jupyter.chat import Chat
 from openui_jupyter.lang import CallableTools, serialize
 from openui_jupyter.llm import LLM
@@ -304,6 +305,57 @@ def test_prepended_page_preserves_models_and_selection(panel, item):
         assert navigation.children[navigation.selected_index] is second_occurrence
     finally:
         view.close()
+
+
+def test_streaming_only_paints_new_or_changed_text_siblings(monkeypatch):
+    painted = []
+    original = render.render_component
+
+    def count_text(view, path, node, form):
+        if node.type == "TextContent":
+            painted.append(node.component_id)
+        return original(view, path, node, form)
+
+    monkeypatch.setattr(render, "render_component", count_text)
+
+    async def replay():
+        view = Renderer(tools={"load": lambda: "Query result"})
+        try:
+            names = [f"text{i}" for i in range(25)]
+            view.push(
+                'root = Stack([input, stateHeading, queryHeading, ' + ", ".join(names) + '])\n'
+                'input = Input("name", null, "text", null, $name)\n'
+                'stateHeading = TextContent($name)\n'
+                'queryHeading = TextContent(result)\n'
+                'result = Query("load", {}, "Default")\n$name = "First"\n'
+            )
+            root = view.children[-1]
+            entry, state_heading, query_heading = root.children
+            first_model = None
+            for i, name in enumerate(names):
+                painted.clear()
+                view.push(f'{name} = TextContent("Sibling {i}")\n')
+                assert painted == [name]
+                if first_model is None:
+                    first_model = root.children[3].model_id
+                assert root.children[3].model_id == first_model
+
+            painted.clear()
+            view.end()
+            await view.wait_idle()
+            assert painted == ["queryHeading"]
+            assert root.children[2] is query_heading
+            assert "Query result" in query_heading.value
+
+            painted.clear()
+            entry.value = "Edited"
+            assert painted == ["stateHeading"]
+            assert root.children[1] is state_heading
+            assert "Edited" in state_heading.value
+        finally:
+            await view.aclose()
+
+    asyncio.run(replay())
 
 
 def test_streaming_bar_chart_opens_with_scales(monkeypatch):

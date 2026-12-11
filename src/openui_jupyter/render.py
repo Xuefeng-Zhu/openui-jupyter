@@ -44,6 +44,7 @@ _Path = tuple[str | int, ...]
 _Widget = TypeVar("_Widget", bound=widgets.Widget)
 _ErrorHandler = Callable[[tuple[OpenUIError, ...]], None]
 _GAPS = ("none", "xs", "s", "l", "xl", "2xl")
+_TEXT_COMPONENTS = {"TextContent", "MarkDownRenderer"}
 
 
 def _contains_element(value: Any) -> bool:
@@ -172,6 +173,7 @@ class Renderer(widgets.VBox):
         )
         self._parser = StreamingParser(library)
         self._widgets: dict[_Path, widgets.Widget] = {}
+        self._text_props: dict[_Path, Mapping[str, Any]] = {}
         self._seen: set[_Path] = set()
         self._controls: dict[widgets.Widget, _Control] = {}
         self._clicks: dict[widgets.Button, _Click] = {}
@@ -355,6 +357,7 @@ class Renderer(widgets.VBox):
             for widget in self._widgets.values():
                 self._dispose(widget)
             self._widgets.clear()
+            self._text_props.clear()
         super().close()
         self.layout.close()
         return unsubscribe is not None
@@ -454,6 +457,7 @@ class Renderer(widgets.VBox):
             self._updating = False
         for path in self._widgets.keys() - self._seen:
             self._dispose(self._widgets.pop(path))
+            self._text_props.pop(path, None)
             self._cancel_dismissal(path)
         return (css, *children)
 
@@ -608,6 +612,13 @@ class Renderer(widgets.VBox):
             widget = self._table(path, props.get("columns", []), form)
         elif node.type in CHARTS:
             widget = render_chart(self, path, node)
+        elif node.type in _TEXT_COMPONENTS:
+            # These leaves are fully determined by their evaluated props.
+            if self._text_props.get(path) == props:
+                widget = self._widget(path, widgets.HTML)
+            else:
+                widget = render_component(self, path, node, form)
+                self._text_props[path] = props
         else:
             widget = render_component(self, path, node, form)
         widget._openui_component_id = node.component_id
