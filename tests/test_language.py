@@ -408,6 +408,17 @@ def test_sum_and_avg_accumulate_left_to_right_in_binary64(library):
     assert [child.props["value"] for child in frame.root.props["children"]] == [2, 2 / 3]
 
 
+def test_string_access_uses_utf16_and_arrays_coerce_indices(library):
+    frame = Runtime(library).load(
+        'root = Stack([Metric("length", "😀".length), Text("😀a"[0]), Text("😀a"[1]), '
+        'Text("😀a"[2]), Text(items["1"]), Text(items["01"]), Text(items[true])])\n'
+        'items = ["zero", "one"]'
+    )
+    length, *text = frame.root.props["children"]
+    assert length.props["value"] == 2
+    assert [child.props["text"] for child in text] == ["\ud83d", "\ude00", "a", "one", "one", "one"]
+
+
 def test_fences_in_multiline_argument_are_text_in_batch_stream_and_patch(library):
     body = "Example:\n```openui\ninner = 123\n```\nEnd"
     source = f'root = Stack([Text(\n"{body}"\n)])'

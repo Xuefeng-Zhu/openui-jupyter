@@ -143,11 +143,18 @@ def _property(value: Any, key: str) -> Any:
     if isinstance(value, dict):
         return value.get(key)
     if isinstance(value, (list, str)):
+        units = value.encode("utf-16-le", errors="surrogatepass") if isinstance(value, str) else None
+        length = len(units) // 2 if units is not None else len(value)
         if key == "length":
-            return len(value)
-        if re.fullmatch(r"0|[1-9][0-9]*", key) and len(key) <= len(str(len(value))):
+            return length
+        if re.fullmatch(r"0|[1-9][0-9]*", key) and len(key) <= len(str(length)):
             index = int(key)
-            return value[index] if index < len(value) else None
+            if index < length:
+                if units is not None:
+                    return units[2 * index : 2 * index + 2].decode(
+                        "utf-16-le", errors="surrogatepass"
+                    )
+                return value[index]
     return None
 
 
@@ -157,8 +164,8 @@ def access(value: Any, key: Any, *, member: bool = False) -> Any:
     if isinstance(value, list):
         if member and key != "length":
             return [_property(item, key) for item in value]
-        if not member and (isinstance(key, bool) or not isinstance(key, (int, float)) or key % 1):
-            return None
+        if not member:
+            key = number(key)
     return _property(value, string(key))
 
 
