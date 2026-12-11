@@ -83,6 +83,9 @@ to wait for any active queries and actions. Unresolved children appear as their
 references resolve, and a selected tab or accordion page stays selected when
 earlier siblings arrive.
 
+The renderer follows the notebook's light or dark theme, including chart colors.
+Use `Renderer(theme="light")` or `Renderer(theme="dark")` for a fixed theme.
+
 ### Errors and retry
 
 Query and render failures appear above the widget content. A failed query keeps
@@ -93,7 +96,8 @@ widget stays visible and healthy siblings continue to update.
 `Renderer(on_error=callback)` or `view.on_error(callback)` receives a tuple of
 `OpenUIError` objects whenever the diagnostics change. Each error carries a
 `source`, `code`, and `message`, plus a statement ID or tool name when available.
-A factory failure also includes the failing widget's `component_id`.
+A factory failure includes the failing widget's `component_id`. Type mismatches
+include the expected and actual types when available.
 An empty tuple signals full recovery. If a model stream is interrupted or ends
 at the token limit or a content filter, `view.stream_status` becomes `"failed"`.
 Any partial answer stays visible with its actions and queries disabled.
@@ -103,10 +107,9 @@ Any partial answer stays visible with its actions and queries disabled.
 Inspect `view.diagnostics`, `runtime.diagnostics`, or
 `openui_jupyter.lang.parse(source, spec).diagnostics` to find rejected statements.
 Each `ParseDiagnostic` has a one-based `line` and `column` in the original input,
-the rejected `statement` text, and a `reason`. After applying a patch, coordinates
-refer to the patch input. The parser can resume at a new statement after an
-unclosed bracket or unfinished conditional, so later valid content can render.
-An incomplete streaming tail may still become valid as more text arrives.
+the rejected `statement` text, and a `reason`. Final rejected statements also
+reach `on_error` with a source range. Patch coordinates refer to the patch input.
+A patch applies its complete statements and reports a truncated final statement.
 
 ## Cell magic
 
@@ -214,11 +217,16 @@ view.set_response("root = Progress(65)")
 display(view)
 ```
 
-Factories run on each render. Get reusable widget models with `ctx.widget()`
-and use distinct keys for multiple widgets. Render a child slot with
-`ctx.children("slot_name")`, dereference a bound prop with `ctx.read(prop)`,
-and register a value widget for two-way updates with `ctx.bind(widget, binding)`.
+Get reusable widget models with `ctx.widget()` and use distinct keys for multiple
+widgets. Render a child slot with `ctx.children("slot_name")` or a nested path
+such as `ctx.children("content.buttons.0")`. Child widgets inherit `ctx.form`.
+Read a binding with `ctx.read(prop)` and register a widget with
+`ctx.bind(widget, binding, rules={"required": True})`. For an unbound field, use
+`ctx.read_field(field)` and `ctx.register_field(widget, field)`.
 Use `ctx.on_click(button, action)` for a button created with `ctx.widget()`.
+
+Factories run on each render by default. Set `memoize=True` on `Library.component`
+when the factory's output depends only on its props and context reads.
 
 `prompt(library=library)`, `LLM.render(view, ...)`, and `Chat(library=library)`
 include the registered signatures in their system prompt. `Library.function()`
@@ -263,6 +271,10 @@ The **Save** button appends the note to `notes`. Register a sync or async callba
 with `view.on_action(callback)` to handle emitted events, such as a form button's
 `@ToAssistant` action. You can combine actions with
 `Action([@Run(save), @ToAssistant("Note saved")])`.
+
+To restore bindings and form values in a fresh view, pass `Renderer(initial_state=view.state)`
+before loading the program. Queries use the restored values on their first fetch.
+`on_state_change=callback` receives the same snapshot shape when state changes.
 
 With `Renderer(dataframes=True)`, `Chat(dataframes=True)`, or `%%openui --dataframes`,
 a DataFrame named `sales` becomes `query_sales`. Pass equality filters in `where`,
@@ -309,6 +321,7 @@ headless runtime and the ipywidgets renderer and checks tool calls in order.
 
 | Suite | Passing |
 | --- | ---: |
+| Full suite, including Chromium | 185 / 185 |
 | Level 1 program fixtures | 59 / 59 |
 | Level 2 headless interaction fixtures | 12 / 12 |
 | Level 2 native ipywidgets interaction fixtures | 12 / 12 |
@@ -316,7 +329,7 @@ headless runtime and the ipywidgets renderer and checks tool calls in order.
 The optional browser test uses a local JupyterLab server and Playwright Chromium.
 It replays a response without model access and checks text growth, late siblings,
 widget identity, focus during text updates and sibling insertion, query results,
-and form keyboard order.
+form keyboard order, editor labels, modal dismissal, and theme changes.
 Pytest skips the replay when JupyterLab, Playwright, or Chromium is unavailable.
 
 ```bash
