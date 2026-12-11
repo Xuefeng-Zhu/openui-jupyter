@@ -46,6 +46,20 @@ STYLE = """
 .openui-renderer .openui-card-sunk {
   background: color-mix(in srgb, var(--openui-fg) 5%, var(--openui-bg));
 }
+.openui-renderer .openui-modal-open {
+  position: fixed;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10000;
+  margin: 0;
+  width: min(var(--openui-modal-width, 34rem), 90vw);
+  max-height: 85vh;
+  overflow: auto;
+  color: var(--openui-fg);
+}
+.openui-renderer .openui-modal-sm { --openui-modal-width: 24rem; }
+.openui-renderer .openui-modal-lg { --openui-modal-width: 48rem; }
+.openui-renderer .openui-modal::backdrop { background: rgb(0 0 0 / .48); }
 .openui-renderer .openui-card-block { gap: .75rem; min-width: 0; }
 .openui-renderer .openui-card-block > * { flex: 1 0 min(12rem, 100%); min-width: 0; }
 .openui-renderer .openui-heading { margin: 0; line-height: 1.3; }

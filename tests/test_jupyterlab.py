@@ -28,7 +28,10 @@ REPLAY = dedent(r'''
 
     view = Renderer(tools={"fetch": fetch})
     view.push("""
-    root = Stack([late, text, link, form, TextContent(data), Table([Col("Status", ["OK"])])])
+    root = Stack([late, text, link, form, TextContent(data), Table([Col("Status", ["OK"])]),
+        Button("Open details", @Set($show, true)), modal])
+    modal = Modal("Details", $show, [Form("dialog", Buttons([]), [Input("Comment")])])
+    $show = false
     link = TextContent("[Keep focus](https://example.test)")
     form = Form("profile", Buttons([Button("Save")]), [name, team])
     name = FormControl("Display name", Input("user", "", "text", {required: true}), "Use full name")
@@ -224,6 +227,21 @@ def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, l
     expect(
         ui.get_by_role("textbox", name=f"Display name Use full name {alert.inner_text()}")
     ).to_be_visible()
+
+    open_details = ui.get_by_role("button", name="Open details")
+    open_details.click()
+    dialog = ui.get_by_role("dialog", name="Details")
+    expect(dialog).to_be_focused()
+    expect(dialog).to_have_attribute("aria-modal", "true")
+    page.keyboard.press("Tab")
+    expect(dialog.get_by_role("textbox", name="Comment")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(dialog.get_by_role("button", name="Close")).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(dialog.get_by_role("textbox", name="Comment")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0)
+    expect(open_details).to_be_focused()
 
 
 ""

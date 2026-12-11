@@ -383,21 +383,25 @@ def render_component(
         visible = view.runtime.read(props.get("open")) is True
         if visible:
             title = view._html((*path, "title"), _heading(props.get("title"), None))
+            title.add_class("openui-modal-title")
             content = view._children((*path, "content"), props.get("children"), form)
             dismiss = ()
             if isinstance(binding := props.get("open"), Binding):
                 action = Action((ActionStep("Set", (binding.name, binding.write_value(False))),))
-                dismiss = (
-                    view._button(
-                        (*path, "close"),
-                        {"label": "Close", "action": action, "variant": "secondary"},
-                        form,
-                        validate=False,
-                    ),
+                close = view._button(
+                    (*path, "close"), {"label": "Close", "action": action, "variant": "secondary"},
+                    form, validate=False,
                 )
+                close.add_class("openui-modal-close")
+                dismiss = (close,)
             children = (title, *content, *dismiss)
         widget = _stack(view, path, children)
         widget.add_class("openui-card")
+        widget.add_class("openui-modal")
+        view._toggle_class(widget, "openui-modal-open", visible)
+        size = props.get("size", "md")
+        for option in ("sm", "md", "lg"):
+            view._toggle_class(widget, f"openui-modal-{option}", size == option)
         widget.layout.display = "" if visible else "none"
         return widget
     if kind in {"Callout", "TextCallout"}:

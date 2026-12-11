@@ -366,7 +366,7 @@ follow-up components from the upstream chat library.
 | `SnippetCardBlock`, `SnippetCardItem`, `OverviewCardBlock`, `OverviewCardItem` | Flexbox card collection and card `VBox` |
 | `ContextCardBlock`, `ContextCardItem`, `CompositeCardBlock`, `CompositeCardItem` | Flexbox card collection and card `VBox` |
 | `VisualCardBlock`, `VisualCardItem` | Flexbox card collection and card `VBox` with image content |
-| `Modal` | Inline card with visibility bound to OpenUI state |
+| `Modal` | Named dialog with keyboard focus management and binding-based dismissal |
 | `FollowUpBlock`, `FollowUpItem` | `VBox` of follow-up buttons |
 
 ## Architecture
