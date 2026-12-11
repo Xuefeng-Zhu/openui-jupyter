@@ -35,6 +35,29 @@ def test_merge_keeps_dependencies_of_tools_and_parses_multiline_patch(library):
     assert Runtime(library).load(program).root.props["children"][0].props["text"] == "new"
 
 
+def test_unindented_multiline_binding_is_preserved_in_batch_stream_and_patch():
+    from openui_jupyter.render import Renderer
+
+    patch = 'root = Input("x", null, "text", null,\n$x = $value + "!")'
+    original = 'root = Input("old")\n$x = "start"'
+    view = Renderer()
+    try:
+        expected = parse(patch, view.library)
+        assert not expected.diagnostics
+        stream = StreamingParser(view.library)
+        for char in patch:
+            stream.push(char)
+        assert stream.end() == expected
+        view.set_response(original)
+        view.apply_patch(patch)
+        assert not view.diagnostics
+        binding = view.runtime.frame.root.props["value"]
+        view.runtime.write_binding(binding, "changed")
+        assert view.runtime.state["$x"] == "changed!"
+    finally:
+        view.close()
+
+
 def test_query_dependencies_recompute_through_aliases(library):
     async def scenario():
         calls = []

@@ -538,8 +538,8 @@ def scan(source: str, unprefixed: frozenset[str] = frozenset(), *, final: bool =
                 header = _HEADER.match(source, following.start(1))
                 if header is None or (not final and header.end() == len(source)):
                     continue
-                # An indented state assignment can be a legacy expression.
-                if header[0].startswith("$") and source[following.start(1) - 1] in " \t":
+                # State assignments are also expressions, independent of indentation.
+                if header[0].startswith("$"):
                     continue
                 reason = (
                     f"Unclosed delimiter, expected {brackets[-1]!r}"
