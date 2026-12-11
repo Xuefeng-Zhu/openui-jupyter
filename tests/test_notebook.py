@@ -245,6 +245,25 @@ def test_legacy_assignment_in_non_bindable_prop_reads_current_state():
         view.close()
 
 
+def test_utf16_index_results_are_safe_to_send_to_native_widgets():
+    view = Renderer()
+    try:
+        view.set_response(
+            'root = Stack([TextContent("😀"[0]), TextContent("😀"[0] + "😀"[1]), '
+            'Input("note", "😀"[1], "text", null, $value), Button("😀"[1])])\n'
+            '$value = "😀"[0]'
+        )
+        first, pair, field, button = view.children[-1].children
+        assert "�" in first.value
+        assert "😀" in pair.value
+        assert (field.value, field.placeholder, button.description) == ("�", "�", "�")
+        assert view.runtime.state["$value"] == "\ud83d"
+        for model in (first, pair, field, button):
+            json.dumps(model.get_state(), ensure_ascii=False).encode("utf-8")
+    finally:
+        view.close()
+
+
 def test_matplotlib_chart_repaints_when_empty_data_returns():
     pytest.importorskip("matplotlib")
     view = Renderer()

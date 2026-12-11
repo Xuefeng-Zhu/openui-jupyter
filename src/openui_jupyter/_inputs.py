@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import ipywidgets as widgets
 
 from ._icons import icon_svg
+from ._widget_text import widget_text
 from .lang import Element, Field
 from .lang.values import string
 
@@ -70,11 +71,11 @@ def _selection(
     for item in props.get("items", ()):
         if isinstance(item, Element) and "value" in item.props and not item.props.get("disabled"):
             label = item.props.get("label", item.props.get("title"))
-            options.append((string(label), item.props["value"]))
+            options.append((widget_text(label), item.props["value"]))
     allowed = {val for _, val in options}
     if kind == "Select":
         control = view._widget(path, widgets.Dropdown)
-        control.options = [(string(props.get("placeholder")) or "Select…", None), *options]
+        control.options = [(widget_text(props.get("placeholder")) or "Select…", None), *options]
         control.value = value if isinstance(value, str) and value in allowed else None
     elif kind == "RadioGroup":
         control = view._widget(path, widgets.RadioButtons)
@@ -114,8 +115,8 @@ def _icon_selection(
         key = option["value"]
         disabled = bool(option.get("disabled"))
         button = view._widget((*option_path, "button"), widgets.ToggleButton)
-        button.description = string(option.get("label", option.get("title")))
-        button.tooltip = string(option.get("subtitle"))
+        button.description = widget_text(option.get("label", option.get("title")))
+        button.tooltip = widget_text(option.get("subtitle"))
         button.layout.width = "fit-content"
         button.value = not disabled and key in selected
         controls.append((button, disabled))
@@ -202,8 +203,8 @@ def render_input(
         props.get("rules"),
     )
     value = view.runtime.read_field(field, form=form)
-    label = (field_label.text if field_label else "") or string(props.get("label")) or field.name
-    hint = field_label.hint if field_label else ""
+    label = widget_text((field_label.text if field_label else "") or props.get("label") or field.name)
+    hint = widget_text(field_label.hint) if field_label else ""
     error = view.runtime.field_errors.get(form, {}).get(field.name)
     feedback = "\n".join(filter(None, (hint, error)))
     widgets_to_bind = []
@@ -217,8 +218,8 @@ def render_input(
                 continue
             name = string(item.props.get("name"))
             checkbox = view._widget(option_path, widgets.Checkbox)
-            checkbox.description = string(item.props.get("label")) or name
-            checkbox.tooltip = string(item.props.get("description"))
+            checkbox.description = widget_text(item.props.get("label") or name)
+            checkbox.tooltip = widget_text(item.props.get("description"))
             checkbox.indent = False
             checkbox.value = bool(defaults.get(name, item.props.get("defaultChecked")))
             widgets_to_bind.append((checkbox, False))
@@ -260,8 +261,8 @@ def render_input(
             elif props.get("type") == "password":
                 cls = widgets.Password
             control = view._widget(path, cls)
-            control.placeholder = string(props.get("placeholder"))
-            control.value = string(value)
+            control.placeholder = widget_text(props.get("placeholder"))
+            control.value = widget_text(value)
             if kind == "TextArea":
                 control.rows = max(1, int(props.get("rows", 3)))
 
@@ -293,7 +294,9 @@ def render_input(
         if control is widget:
             control.tooltip = feedback
         elif field_label is not None:
-            control.tooltip = "\n".join(filter(None, (field_label.text, control.tooltip, feedback)))
+            control.tooltip = widget_text(
+                "\n".join(filter(None, (field_label.text, control.tooltip, feedback)))
+            )
         view._bind(control, field, form, read)
         control._openui_component_id = node.component_id
 

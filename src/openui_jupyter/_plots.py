@@ -12,8 +12,8 @@ from typing import TYPE_CHECKING, Any
 import ipywidgets as widgets
 
 from ._theme import DARK_CHART, LIGHT_CHART, ChartColors
+from ._widget_text import widget_text
 from .lang import Element
-from .lang.values import string
 
 if TYPE_CHECKING:
     from .render import Renderer, _Path
@@ -58,7 +58,7 @@ def _float(value: Any) -> float:
 def _chart(node: Element) -> _Chart:
     props = node.props
     kind = node.type
-    labels = tuple(map(string, props.get("labels", ())))
+    labels = tuple(map(widget_text, props.get("labels", ())))
     series = []
     if kind == "ScatterChart":
         for item in props.get("datasets", ()):
@@ -77,7 +77,7 @@ def _chart(node: Element) -> _Chart:
             if coordinates:
                 x, y, z = map(tuple, zip(*coordinates, strict=True))
                 sizes = tuple(size if math.isfinite(size) and size > 0 else 4.0 for size in z)
-                series.append(_Series(string(item.props.get("name")), x, y, sizes))
+                series.append(_Series(widget_text(item.props.get("name")), x, y, sizes))
     elif kind in {"PieChart", "RadialChart", "SingleStackedBarChart"}:
         pairs = tuple(zip(labels, map(_float, props.get("values", ()))))
         pairs = tuple((label, val) for label, val in pairs if math.isfinite(val))
@@ -98,14 +98,14 @@ def _chart(node: Element) -> _Chart:
                 values = tuple(map(_float, item.props.get("values", ())))[: len(labels)]
                 if values:
                     values += (math.nan,) * (len(labels) - len(values))
-                    series.append(_Series(string(item.props.get("category")), labels, values))
+                    series.append(_Series(widget_text(item.props.get("category")), labels, values))
     return _Chart(
         kind,
         tuple(series),
-        string(props.get("xLabel")),
-        string(props.get("yLabel")),
-        string(props.get("variant")),
-        string(props.get("appearance")),
+        widget_text(props.get("xLabel")),
+        widget_text(props.get("yLabel")),
+        widget_text(props.get("variant")),
+        widget_text(props.get("appearance")),
         int(props.get("height", 300)),
     )
 

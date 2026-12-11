@@ -14,6 +14,7 @@ from markdown_it import MarkdownIt
 
 from ._icons import icon_svg
 from ._inputs import FieldLabel
+from ._widget_text import widget_text
 from .lang import Action, ActionStep, Binding, Element
 from .lang.values import string
 
@@ -52,7 +53,7 @@ def _markdown_parser() -> MarkdownIt:
 
 
 def _markdown(value: Any) -> str:
-    return _markdown_parser().render(string(value))
+    return _markdown_parser().render(widget_text(value))
 
 
 def _image(src: Any, alt: Any, *, compact: bool = False) -> str:
@@ -111,7 +112,7 @@ def _panels(
     for index, (item, item_path) in enumerate(view._child_paths((*path, "page"), items)):
         if isinstance(item, Element):
             children = view._children((*item_path, "content"), item.props.get("content"), form)
-            title = string(item.props.get("trigger")) or f"Page {index + 1}"
+            title = widget_text(item.props.get("trigger")) or f"Page {index + 1}"
         else:
             children = view._children((*item_path, "content"), item, form)
             title = f"Page {index + 1}"
@@ -355,7 +356,7 @@ def render_component(
         if kind == "IconButton" and (svg := icon_svg(props.get("icon"))):
             button = view._button((*path, "button"), button_props, form)
             button._openui_component_id = node.component_id
-            button.tooltip = string(label)
+            button.tooltip = widget_text(label)
             wrapper = view._with_icon(path, button, svg)
             wrapper.add_class("openui-icon-only")
             return wrapper

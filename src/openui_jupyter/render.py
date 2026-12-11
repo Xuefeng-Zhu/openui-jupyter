@@ -22,6 +22,7 @@ from ._editable_table import render_editable_table
 from ._inputs import INPUTS, FieldLabel, render_input
 from ._plots import CHARTS, render_chart
 from ._theme import STYLE
+from ._widget_text import widget_text
 from .lang import (
     Action,
     ActionStep,
@@ -615,7 +616,7 @@ class Renderer(widgets.VBox):
 
     def _html(self, path: _Path, markup: str) -> widgets.HTML:
         widget = self._widget(path, widgets.HTML)
-        widget.value = markup
+        widget.value = widget_text(markup)
         return widget
 
     def _with_icon(self, path: _Path, button: widgets.DOMWidget, svg: str) -> widgets.Box:
@@ -887,7 +888,7 @@ class Renderer(widgets.VBox):
         widget.layout.width = "fit-content"
         widget.layout.height = "auto"
         label = string(props.get("label"))
-        widget.description = label or "…"
+        widget.description = widget_text(label) or "…"
         primary = props.get("variant", "primary") == "primary"
         widget.button_style = (
             "danger" if props.get("type") == "destructive" else ("primary" if primary else "")

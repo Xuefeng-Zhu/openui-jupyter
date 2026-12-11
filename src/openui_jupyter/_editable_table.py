@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import ipywidgets as widgets
 
 from ._inputs import _date
+from ._widget_text import widget_text
 from .lang import Field
 from .lang.values import string
 
@@ -22,7 +23,9 @@ def _cell(
     kind = column["type"]
     if kind == "select":
         cell = view._widget(path, widgets.Dropdown)
-        options = [(option["label"], option["value"]) for option in column.get("options", ())]
+        options = [
+            (widget_text(option["label"]), option["value"]) for option in column.get("options", ())
+        ]
         cell.options = [("", None), *options]
         value = value if value in [option for _, option in options] else None
     elif kind == "number":
@@ -33,13 +36,13 @@ def _cell(
         value = _date(value)
     else:
         cell = view._widget(path, widgets.Text)
-        value = string(value)
+        value = widget_text(value)
     if not hasattr(cell, "_openui_saved_value"):
         cell.observe(_edit_changed, names="value")
     if getattr(cell, "_openui_saved_value", None) != value:
         cell.value = value
     cell._openui_saved_value = value
-    cell.description = label
+    cell.description = widget_text(label)
     cell.add_class("openui-cell-editor")
     cell.disabled = not view.runtime.program.final
     cell.layout.width = "100%"
