@@ -695,7 +695,7 @@ def test_mcp_session_runs_queries_and_surfaces_failed_mutations(structured):
             assert session.calls == [("lookup", {"id": 4}), ("save", {"id": 4})]
             [error] = view.runtime.frame.errors
             assert (error.source, error.code, error.tool_name) == (
-                "mutation", "mcp-tool-error", "save"
+                "mutation", "mcp-error", "save"
             )
             assert "Write rejected\nTry a different ID" in error.message
             assert events == []

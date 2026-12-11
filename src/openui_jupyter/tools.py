@@ -59,7 +59,7 @@ class MCPTools:
         text = [part.text for part in result.content if part.type == "text"]
         if result.isError:
             message = "\n".join(text) or "Unknown error"
-            raise ToolCallError(f"MCP tool error: {message}", code="mcp-tool-error")
+            raise ToolCallError(f"MCP tool error: {message}", code="mcp-error")
         if (structured := getattr(result, "structuredContent", None)) is not None:
             return structured
         if not text:
