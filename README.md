@@ -1,6 +1,7 @@
 # OpenUI Jupyter
 
 [![CI](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Xuefeng-Zhu/openui-jupyter/actions/workflows/ci.yml)
+[![PyPI version](https://img.shields.io/pypi/v/openui-jupyter)](https://pypi.org/project/openui-jupyter/)
 [![Python 3.10, 3.11 and 3.12](https://img.shields.io/badge/python-3.10%20%7C%203.11%20%7C%203.12-blue)](#install)
 [![Open demo in Binder](https://mybinder.org/badge_logo.svg)](https://mybinder.org/v2/gh/Xuefeng-Zhu/openui-jupyter/main?labpath=examples%2Fdemo.ipynb)
 
@@ -32,9 +33,14 @@ python -m jupyterlab examples/demo.ipynb
 
 On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1`.
 The same requirements file configures Binder. Once installed, the examples run
-locally without an API key. If you already have JupyterLab, install the renderer
-with `python -m pip install ".[render,charts,dataframes]"` in your notebook kernel's
-environment. Install with `python -m pip install .` for headless parsing and evaluation.
+locally without an API key. If you already have JupyterLab, install the renderer from
+[PyPI](https://pypi.org/project/openui-jupyter/) in your notebook kernel's environment:
+
+```bash
+python -m pip install "openui-jupyter[render,charts,dataframes]"
+```
+
+Install plain `openui-jupyter` for headless parsing and evaluation.
 
 ## Quickstart
 
