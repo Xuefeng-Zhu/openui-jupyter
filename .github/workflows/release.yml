@@ -22,6 +22,14 @@ jobs:
           python -m pip install build twine
           python -m build
           python -m twine check dist/*
+      - name: Test interrupted streams against the built wheel
+        run: |
+          wheel_env="$(mktemp -d)"
+          python -m venv "$wheel_env"
+          wheel=(dist/*.whl)
+          "$wheel_env/bin/python" -m pip install "${wheel[0]}[render]" pytest
+          "$wheel_env/bin/python" -I -m pytest -q --import-mode=importlib \
+            tests/test_llm.py::test_incomplete_finish_reason_keeps_partial_content_inactive
       - uses: actions/upload-artifact@v7
         with:
           name: python-distributions
