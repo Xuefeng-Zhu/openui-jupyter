@@ -483,6 +483,17 @@ def test_fences_in_multiline_argument_are_text_in_batch_stream_and_patch(library
     assert runtime.apply_patch(source).root.props["children"][0].props["text"] == body
 
 
+def test_patch_keeps_complete_statements_and_reports_an_incomplete_tail(library):
+    runtime = Runtime(library)
+    runtime.load('root = Stack([Text(title)])\ntitle = "Original"')
+    patch = '```openui\ntitle = "Updated"\n  root = Stack([Text("Unfinished'
+    frame = runtime.apply_patch(patch)
+    assert frame.root.props["children"][0].props["text"] == "Updated"
+    [diagnostic] = runtime.diagnostics
+    assert (diagnostic.line, diagnostic.column) == (3, 3)
+    assert diagnostic.statement == 'root = Stack([Text("Unfinished'
+
+
 def test_stream_compiles_only_the_changing_tail_until_finalization(library, monkeypatch):
     from openui_jupyter.lang import parser
 

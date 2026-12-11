@@ -24,6 +24,7 @@ from .syntax import (
     ParseDiagnostic,
     Ref,
     Rejection,
+    Scan,
     Statement,
     Unary,
     prepare,
@@ -636,7 +637,7 @@ class StreamingParser:
                 final=final,
                 incomplete=frame.incomplete,
                 has_text=bool(source.strip()),
-                diagnostics=self._diagnostics(rejected),
+                diagnostics=_diagnostics(self._source, rejected),
                 compile_cache=self._compile_cache,
                 stable=self._statements,
             )
@@ -652,42 +653,55 @@ class StreamingParser:
             self._finished = result
         return result
 
-    def _diagnostics(self, rejected: list[Rejection]) -> tuple[ParseDiagnostic, ...]:
-        if not rejected:
-            return ()
-        source = self._source
-        line_starts = [0, *(match.end() for match in re.finditer("\n", source))]
-        diagnostics = []
-        for entry in rejected:
-            line = bisect_right(line_starts, entry.start)
-            diagnostics.append(
-                ParseDiagnostic(
-                    line,
-                    entry.start - line_starts[line - 1] + 1,
-                    source[entry.start : entry.end].rstrip(),
-                    entry.reason,
-                )
-            )
-        return tuple(diagnostics)
-
     def end(self) -> Program:
         """Finalize an incomplete tail and return the batch-equivalent program."""
         return self._finished if self._finished is not None else self.push("", final=True)
 
 
+def _diagnostics(source: str, rejected: list[Rejection]) -> tuple[ParseDiagnostic, ...]:
+    if not rejected:
+        return ()
+    line_starts = [0, *(match.end() for match in re.finditer("\n", source))]
+    diagnostics = []
+    for entry in rejected:
+        line = bisect_right(line_starts, entry.start)
+        diagnostics.append(
+            ParseDiagnostic(
+                line,
+                entry.start - line_starts[line - 1] + 1,
+                source[entry.start : entry.end].rstrip(),
+                entry.reason,
+            )
+        )
+    return tuple(diagnostics)
+
+
 def merge(current: str, patch: str, library: LibrarySpec | None = None) -> str:
     """Replace and delete named statements, then remove values made unreachable."""
+    return _merge(current, patch, library, complete_only=False)[0]
+
+
+def _merge(
+    current: str, patch: str, library: LibrarySpec | None, *, complete_only: bool,
+) -> tuple[str, tuple[ParseDiagnostic, ...]]:
 
     unprefixed = BUILTINS | ACTIONS
     if library is not None:
         unprefixed |= library.functions.keys() | library.actions.keys()
 
-    def statements(text: str) -> Iterable[Statement]:
-        result = scan(prepare(text), unprefixed)
+    def statements(result: Scan) -> Iterable[Statement]:
         return [*result.completed, *([result.tail] if result.tail else [])]
 
-    merged = _deduplicate(statements(current))
-    for name, statement in _deduplicate(statements(patch)).items():
+    prepared = prepare(patch)
+    scanned = scan(prepared, unprefixed)
+    if complete_only and scanned.incomplete and scanned.tail:
+        start = scanned.consumed
+        while prepared[start].isspace():
+            start += 1
+        scanned.rejected.append(Rejection(start, len(prepared), "Incomplete patch statement"))
+        scanned.tail = None
+    merged = _deduplicate(statements(scan(prepare(current), unprefixed)))
+    for name, statement in _deduplicate(statements(scanned)).items():
         if isinstance(statement.value, Literal) and statement.value.value is None:
             merged.pop(name, None)
         else:
@@ -695,4 +709,5 @@ def merge(current: str, patch: str, library: LibrarySpec | None = None) -> str:
     kept = set(merged)
     if "root" in merged:
         kept, _ = _reachable(merged, ["root", *_non_values(merged)])
-    return "\n".join(stmt.source for name, stmt in merged.items() if name in kept)
+    source = "\n".join(stmt.source for name, stmt in merged.items() if name in kept)
+    return source, _diagnostics(patch, scanned.rejected)

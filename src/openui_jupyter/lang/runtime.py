@@ -13,7 +13,7 @@ from typing import Any, TypeVar
 
 from .evaluation import Context, Evaluator, Function
 from .model import Action, Binding, Deferred, Discard, Element, OpenUIError, Pending, Program
-from .parser import merge, parse
+from .parser import _merge, parse
 from .schema import LibrarySpec
 from .syntax import Call, Kind, Literal, ParseDiagnostic, Ref
 from .tools import CallableTools, Tool, ToolManager, ToolProvider
@@ -201,8 +201,7 @@ class Runtime:
 
     def apply_patch(self, patch: str) -> Frame:
         """Merge a complete model patch into the program, preserving user-entered state."""
-        diagnostics = parse(patch, self.library).diagnostics
-        source = merge(self.source, patch, self.library)
+        source, diagnostics = _merge(self.source, patch, self.library, complete_only=True)
         if diagnostics:
             program = parse(source, self.library)
             return self.load(replace(program, diagnostics=diagnostics))
