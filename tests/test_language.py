@@ -398,3 +398,17 @@ def test_multiline_quotes_brackets_and_ternaries_remain_valid(library):
     assert [child.props["text"] for child in frame.root.props["children"]] == [
         "a\nlooksLikeAStatement = 7\nb", "yes",
     ]
+
+
+def test_fences_in_multiline_argument_are_text_in_batch_stream_and_patch(library):
+    body = "Example:\n```openui\ninner = 123\n```\nEnd"
+    source = f'root = Stack([Text(\n"{body}"\n)])'
+    expected = parse(source, library)
+    stream = StreamingParser(library)
+    for char in source:
+        stream.push(char)
+    assert stream.end() == expected
+    runtime = Runtime(library)
+    assert runtime.load(expected).root.props["children"][0].props["text"] == body
+    runtime.load('root = Stack([Text("old")])')
+    assert runtime.apply_patch(source).root.props["children"][0].props["text"] == body

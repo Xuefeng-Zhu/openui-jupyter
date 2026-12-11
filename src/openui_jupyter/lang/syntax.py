@@ -65,10 +65,8 @@ def message_content(source: str, *, final: bool = True) -> str:
     return "".join(source[start:end] for start, end in _content_spans(source, final=final))
 
 
-def _fence_quote(line: str, quote: str, allow: bool) -> str:
-    """Track only the string that can shield a fence on the next line."""
-    if not quote and not allow:
-        return ""
+def _fence_state(line: str, quote: str, depth: int) -> tuple[str, int]:
+    """Track strings and delimiters within a statement or fenced block."""
     index = 0
     while index < len(line):
         char = line[index]
@@ -82,8 +80,12 @@ def _fence_quote(line: str, quote: str, allow: bool) -> str:
             quote = char
         elif char == "#" or line.startswith("//", index):
             break
+        elif char in _CLOSE:
+            depth += 1
+        elif char in _CLOSE.values():
+            depth = max(0, depth - 1)
         index += 1
-    return quote if quote == '"' else ""
+    return (quote if quote == '"' else ""), depth
 
 
 def prepare(source: str, *, final: bool = True) -> str:
@@ -92,10 +94,12 @@ def prepare(source: str, *, final: bool = True) -> str:
     outside: list[tuple[int, str]] = []
     block: list[tuple[int, str]] | None = None
     quote = ""
+    depth = 0
     skip = False
     for offset, line in _content_lines(source, final=final):
         stripped = line.lstrip(" \t")
         if not quote and stripped.startswith("```") and "```" not in stripped[3:]:
+            depth = 0
             if block is not None:
                 block = None
                 continue
@@ -109,14 +113,15 @@ def prepare(source: str, *, final: bool = True) -> str:
                 blocks.append(block)
                 if rest.strip():
                     block.append((offset + len(line) - len(rest), rest))
-                    quote = _fence_quote(rest, "", True)
+                    quote, depth = _fence_state(rest, "", 0)
             continue
         if block is None:
             outside.append((offset, line))
-            quote = _fence_quote(line, quote, bool(_HEADER.match(line)))
+            if quote or depth or _HEADER.match(line):
+                quote, depth = _fence_state(line, quote, depth)
         elif not skip:
             block.append((offset, line))
-            quote = _fence_quote(line, quote, True)
+            quote, depth = _fence_state(line, quote, depth)
 
     def starts_program(lines: list[tuple[int, str]]) -> bool:
         for _, line in lines:
