@@ -424,6 +424,7 @@ class Runtime:
         form: str | None = None,
         fields: Sequence[Field] = (),
         validate: bool = True,
+        is_current: Callable[[], bool] | None = None,
     ) -> bool:
         """Execute one action plan using the current state and nearest form."""
         if not self.program.final or not isinstance(action, (Action, dict)):
@@ -433,9 +434,13 @@ class Runtime:
         if self._event_errors:
             self._event_errors = ()
             self._render()
+        if is_current is not None and not is_current():
+            return False
         if isinstance(action, dict):
             return self._legacy_event(action, form, fields)
         for step in action.steps:
+            if is_current is not None and not is_current():
+                return False
             args = step.args
             if step.name == "Set":
                 self._assign_state(args[0], args[1])

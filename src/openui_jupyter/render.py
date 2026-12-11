@@ -173,6 +173,7 @@ class Renderer(widgets.VBox):
         self._errors: tuple[OpenUIError, ...] = ()
         self._stream_error: OpenUIError | None = None
         self._stream_status: Literal["idle", "streaming", "complete", "failed"] = "idle"
+        self._response_generation = 0
         self.runtime = Runtime(
             library,
             tools=self._tools,
@@ -258,6 +259,8 @@ class Renderer(widgets.VBox):
 
     def push(self, chunk: str) -> None:
         """Append a chunk. After end(), the next chunk starts a fresh response."""
+        if self._stream_status != "streaming":
+            self._response_generation += 1
         self._stream_error = None
         self._stream_status = "streaming"
         self._load(self._parser.push(chunk))
@@ -271,6 +274,7 @@ class Renderer(widgets.VBox):
 
     def set_response(self, text: str) -> None:
         """Replace the source with a complete response."""
+        self._response_generation += 1
         self._stream_error = None
         self._stream_status = "complete"
         self._parser = StreamingParser(self.runtime.library)
@@ -349,6 +353,7 @@ class Renderer(widgets.VBox):
             return False
         unsubscribe = getattr(self, "_unsubscribe", None)
         if unsubscribe is not None:
+            self._response_generation += 1
             unsubscribe()
             self._controls.clear()
             self._clicks.clear()
@@ -839,27 +844,34 @@ class Renderer(widgets.VBox):
                 if control.form == click.form
             }.values()
         )
+        generation = self._response_generation
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            asyncio.run(self._dispatch(click, fields, wait=True))
+            asyncio.run(self._dispatch(click, fields, generation, wait=True))
         else:
             # Widget callbacks land on the kernel loop.
-            self._track_action(loop.create_task(self._dispatch(click, fields)))
+            self._track_action(loop.create_task(self._dispatch(click, fields, generation)))
 
     def _track_action(self, task: asyncio.Task[None]) -> None:
         self._actions.add(task)
         task.add_done_callback(self._actions.discard)
 
     async def _dispatch(
-        self, click: _Click, fields: tuple[Field, ...], *, wait: bool = False
+        self, click: _Click, fields: tuple[Field, ...], generation: int, *, wait: bool = False
     ) -> None:
+        def is_current() -> bool:
+            return generation == self._response_generation
+
+        if not is_current():
+            return
         self._start()
         try:
             if click.before is not None:
                 click.before()
             await self.runtime.dispatch(
-                click.action, form=click.form, fields=fields, validate=click.validate
+                click.action, form=click.form, fields=fields, validate=click.validate,
+                is_current=is_current,
             )
             if wait:
                 await self.runtime.wait_idle(include_events=True)

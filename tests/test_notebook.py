@@ -94,6 +94,46 @@ def test_rejected_builtin_button_actions_do_not_send_the_label():
         view.close()
 
 
+@pytest.mark.parametrize("update", ["replace", "stream", "patch", "queued"])
+def test_mutation_action_continues_only_in_the_same_response(update):
+    async def scenario():
+        started = asyncio.Event()
+        release = asyncio.Event()
+        events = []
+
+        async def save(_args):
+            started.set()
+            await release.wait()
+
+        view = Renderer(tools={"save": save}, on_action=events.append)
+        mutation = '\nsave = Mutation("save", {})'
+        try:
+            view.set_response(
+                'root = Button("Save", Action([@Run(save), @ToAssistant("saved")]))' + mutation
+            )
+            next(descendants(view, widgets.Button)).click()
+            if update != "queued":
+                await asyncio.wait_for(started.wait(), timeout=2)
+            replacement = 'root = TextContent("New")' + mutation
+            if update == "patch":
+                view.apply_patch(replacement)
+            elif update == "stream":
+                view.push(replacement)
+                view.end()
+            else:
+                view.set_response(replacement)
+            release.set()
+            await view.wait_idle()
+            assert started.is_set() == (update != "queued")
+            assert [event["humanFriendlyMessage"] for event in events] == (
+                ["saved"] if update == "patch" else []
+            )
+        finally:
+            await view.aclose()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("declared_prefix", ["", "$d = 3\n"])
 def test_streamed_state_identifier_splits_match_batch_in_store_and_event(declared_prefix):
     before = declared_prefix + 'root = Stack([Button("Send"), TextContent("" + '
