@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from textwrap import dedent
 from urllib.error import URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -16,10 +17,12 @@ import pytest
 REPLAY = dedent(r'''
     import ipywidgets as widgets
     from IPython.display import display
+    from openui_jupyter._browser import BrowserBehavior
     from openui_jupyter.render import Renderer
 
     control = widgets.Button(description="Next frame")
     models = widgets.HTML()
+    theme = widgets.HTML()
     calls = []
 
     def fetch():
@@ -29,8 +32,10 @@ REPLAY = dedent(r'''
     view = Renderer(tools={"fetch": fetch})
     view.push("""
     root = Stack([late, text, link, form, TextContent(data), Table([Col("Status", ["OK"])]),
-        Button("Open details", @Set($show, true)), modal])
+        Button("Open details", @Set($show, true)), modal, roster])
     modal = Modal("Details", $show, [Form("dialog", Buttons([]), [Input("Comment")])])
+    roster = EditableTable("roster", [{type: "text", key: "name", header: "Name"}],
+        [{id: "r1", values: ["Ada"]}])
     $show = false
     link = TextContent("[Keep focus](https://example.test)")
     form = Form("profile", Buttons([Button("Save")]), [name, team])
@@ -61,7 +66,14 @@ REPLAY = dedent(r'''
 
     control.on_click(advance)
     snapshot()
-    display(view, control, models)
+    browser, = [widget for widget in view.children if isinstance(widget, BrowserBehavior)]
+
+    def theme_changed(_change):
+        theme.value = f'<div data-testid="chart-theme">{"dark" if browser.dark else "light"}</div>'
+
+    browser.observe(theme_changed, names="dark")
+    theme_changed(None)
+    display(view, control, models, theme)
 ''').lstrip()
 
 
@@ -129,7 +141,7 @@ def lab_url(tmp_path):
                     time.sleep(0.15)
             else:
                 pytest.fail(f"JupyterLab did not start.\n{log_path.read_text()}")
-            yield f"{base}/lab/tree/replay.ipynb?token={token}"
+            yield f"{base}/lab/tree/replay.ipynb?token={token}", log_path, token
         finally:
             process.terminate()
             try:
@@ -157,7 +169,29 @@ def chromium_page():
 @pytest.mark.browser
 def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, lab_url):
     page, expect = chromium_page
-    page.goto(lab_url)
+    url, server_log, token = lab_url
+    browser_log = []
+    page.on("pageerror", lambda error: browser_log.append(str(error)))
+    page.on("console", lambda msg: browser_log.append(msg.text) if msg.type == "error" else None)
+    try:
+        _replay_notebook(page, expect, url)
+    except Exception as error:
+        kernel = None
+        with suppress(Exception):
+            kernel = page.evaluate("""() => {
+                const context = window.jupyterapp?.shell.currentWidget?.sessionContext;
+                return { path: context?.path, ready: context?.isReady,
+                    status: context?.session?.kernel?.status,
+                    connection: context?.session?.kernel?.connectionStatus };
+            }""")
+        log = "\n".join(browser_log[-30:])
+        server = "\n".join(server_log.read_text(encoding="utf-8").splitlines()[-30:])
+        detail = f"Kernel {kernel}\nBrowser errors\n{log}\nServer log\n{server}"
+        raise AssertionError(detail.replace(token, "[token]")) from error
+
+
+def _replay_notebook(page, expect, url):
+    page.goto(url)
     page.wait_for_function(
         """() => {
             const context = window.jupyterapp?.shell.currentWidget?.sessionContext;
@@ -174,7 +208,7 @@ def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, l
     ui = page.locator(".openui-renderer")
     heading = ui.get_by_text("Growing", exact=True)
     expect(heading).to_be_visible(timeout=20_000)
-    save = ui.get_by_role("button", name="Save")
+    save = ui.get_by_role("button", name="Save", exact=True)
     expect(save).to_be_disabled()
     expect(ui.get_by_text("Waiting for query")).to_be_visible()
     expect(ui.get_by_text("Late sibling")).to_have_count(0)
@@ -242,6 +276,19 @@ def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, l
     page.keyboard.press("Escape")
     expect(dialog).to_have_count(0)
     expect(open_details).to_be_focused()
+
+    editor = ui.get_by_role("textbox", name="Name, row r1")
+    save_changes = ui.get_by_role("button", name="Save Changes")
+    expect(save_changes).to_be_disabled()
+    editor.fill("Ava")
+    expect(save_changes).to_be_enabled()
+    save_changes.click()
+    expect(save_changes).to_be_disabled()
+
+    page.evaluate("() => { document.body.dataset.jpThemeLight = 'false'; }")
+    expect(page.get_by_test_id("chart-theme")).to_have_text("dark")
+    page.evaluate("() => { document.body.dataset.jpThemeLight = 'true'; }")
+    expect(page.get_by_test_id("chart-theme")).to_have_text("light")
 
 
 ""
