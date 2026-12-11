@@ -7,8 +7,8 @@ import inspect
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import suppress
-from dataclasses import dataclass
+from contextlib import ExitStack, suppress
+from dataclasses import dataclass, field
 from html import escape
 from itertools import zip_longest
 from typing import Any, Literal, TypeVar
@@ -37,7 +37,7 @@ from .lang.evaluation import Function
 from .lang.model import Program
 from .lang.runtime import Frame
 from .lang.values import string
-from .library import Library, library_spec
+from .library import ComponentFactory, Library, library_spec
 from .tools import NotebookTools, Tools
 
 _Path = tuple[str | int, ...]
@@ -72,6 +72,14 @@ class _Click:
     form: str | None
     validate: bool
     before: Callable[[], None] | None = None
+
+
+@dataclass
+class _DrawState:
+    controls: dict[widgets.Widget, _Control]
+    clicks: dict[widgets.Button, _Click]
+    errors: list[OpenUIError]
+    retired: set[widgets.Widget] = field(default_factory=set)
 
 
 class ComponentContext:
@@ -174,10 +182,11 @@ class Renderer(widgets.VBox):
         self._parser = StreamingParser(library)
         self._widgets: dict[_Path, widgets.Widget] = {}
         self._text_props: dict[_Path, Mapping[str, Any]] = {}
+        self._factory_outputs: dict[_Path, widgets.Widget] = {}
         self._seen: set[_Path] = set()
         self._controls: dict[widgets.Widget, _Control] = {}
         self._clicks: dict[widgets.Button, _Click] = {}
-        self._updating = False
+        self._drawing: _DrawState | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
         self._actions: set[asyncio.Task[None]] = set()
         self._dismissals: dict[_Path, tuple[Binding, asyncio.TimerHandle]] = {}
@@ -358,12 +367,16 @@ class Renderer(widgets.VBox):
                 self._dispose(widget)
             self._widgets.clear()
             self._text_props.clear()
+            self._factory_outputs.clear()
         super().close()
         self.layout.close()
         return unsubscribe is not None
 
     def _render(self, _frame: Frame | None = None) -> None:
-        self.runtime.render_view(self._draw)
+        component_errors: list[OpenUIError] = []
+        self.runtime.render_view(
+            lambda frame: self._draw(frame, component_errors), component_errors=component_errors
+        )
         frame = self.runtime.frame
         errors = (
             tuple(
@@ -425,22 +438,22 @@ class Renderer(widgets.VBox):
         else:
             self._track_action(loop.create_task(retry()))
 
-    def _draw(self, frame: Frame) -> None:
+    def _draw(self, frame: Frame, component_errors: list[OpenUIError]) -> None:
         try:
-            self._content = self._paint(frame)
+            self._content = self._paint(frame, component_errors)
         except Exception:
             if self._last_drawn is not None:
                 # A failed frame can already have changed models shared with the last view.
                 with suppress(Exception):
-                    self._content = self._paint(self._last_drawn)
+                    self._content = self._paint(self._last_drawn, [])
             raise
         self._last_drawn = frame
 
-    def _paint(self, frame: Frame) -> tuple[widgets.Widget, ...]:
+    def _paint(self, frame: Frame, component_errors: list[OpenUIError]) -> tuple[widgets.Widget, ...]:
         self._seen.clear()
-        controls, clicks = self._controls, self._clicks
+        draw = _DrawState(self._controls, self._clicks, component_errors)
         self._controls, self._clicks = {}, {}
-        self._updating = True
+        self._drawing = draw
         try:
             css = self._widget(("style",), widgets.HTML, value=STYLE)
             css.layout.display = "none"
@@ -450,16 +463,23 @@ class Renderer(widgets.VBox):
                 children = (self._placeholder(("pending-root",)),)
             else:
                 children = ()
+            for path in self._widgets.keys() - self._seen:
+                draw.retired.add(self._widgets.pop(path))
+                self._text_props.pop(path, None)
+                self._cancel_dismissal(path)
+            return (css, *children)
         except Exception:
-            self._controls, self._clicks = controls, clicks
+            self._controls, self._clicks = draw.controls, draw.clicks
             raise
         finally:
-            self._updating = False
-        for path in self._widgets.keys() - self._seen:
-            self._dispose(self._widgets.pop(path))
-            self._text_props.pop(path, None)
-            self._cancel_dismissal(path)
-        return (css, *children)
+            self._drawing = None
+            if draw.retired or self._factory_outputs:
+                live = set(self._widgets.values())
+                for widget in draw.retired - live:
+                    self._dispose(widget)
+                self._factory_outputs = {
+                    path: widget for path, widget in self._factory_outputs.items() if widget in live
+                }
 
     @staticmethod
     def _dispose(widget: widgets.Widget) -> None:
@@ -474,7 +494,8 @@ class Renderer(widgets.VBox):
         widget = self._widgets.get(path)
         if not isinstance(widget, cls):
             if widget is not None:
-                self._dispose(widget)
+                assert self._drawing is not None
+                self._drawing.retired.add(widget)
             widget = self._widgets[path] = cls(**initial)
             if isinstance(widget, widgets.Button):
                 widget.on_click(self._clicked)
@@ -561,15 +582,7 @@ class Renderer(widgets.VBox):
     ) -> widgets.Widget:
         props = node.props
         if factory := self._factories.get(node.type):
-            context = ComponentContext(self, node, path, form)
-            widget = factory(context, props)
-            factory_path = (*path, "factory-output")
-            if widget not in context._managed:
-                previous = self._widgets.get(factory_path)
-                if previous is not None and previous is not widget:
-                    self._dispose(previous)
-                self._widgets[factory_path] = widget
-                self._seen.add(factory_path)
+            widget = self._factory_widget(factory, node, path, form)
         elif node.type in {"Stack", "Card", "Form", "Buttons"}:
             widget = self._widget(path, widgets.Box)
             widget.add_class("openui-box")
@@ -623,6 +636,86 @@ class Renderer(widgets.VBox):
             widget = render_component(self, path, node, form)
         widget._openui_component_id = node.component_id
         return widget
+
+    def _factory_widget(
+        self, factory: ComponentFactory, node: Element, path: _Path, form: str | None
+    ) -> widgets.Widget:
+        draw = self._drawing
+        assert draw is not None
+        depth = len(path)
+        former_widgets = {
+            key: widget for key, widget in self._widgets.items() if key[:depth] == path
+        }
+        former_outputs = {
+            key: widget for key, widget in self._factory_outputs.items() if key[:depth] == path
+        }
+        models = set(former_widgets.values())
+        for widget in tuple(models):
+            for name in ("layout", "style"):
+                model = getattr(widget, name, None)
+                if isinstance(model, widgets.Widget):
+                    models.add(model)
+
+        first_error = len(draw.errors)
+        with ExitStack() as hold:
+            states = {model: model.trait_values(sync=True) for model in models}
+            for model in models:
+                hold.enter_context(model.hold_sync())
+            try:
+                context = ComponentContext(self, node, path, form)
+                widget = factory(context, node.props)
+                if not isinstance(widget, widgets.Widget):
+                    raise TypeError("A component factory must return a widget")
+                if widget not in context._managed:
+                    key = (*path, "factory-output")
+                    previous = self._widgets.get(key)
+                    if previous is not None and previous is not widget:
+                        draw.retired.add(previous)
+                    self._widgets[key] = widget
+                    self._seen.add(key)
+                self._factory_outputs[path] = widget
+                return widget
+            except Exception as error:
+                del draw.errors[first_error:]
+                draw.errors.append(
+                    OpenUIError(
+                        "runtime", "render-error",
+                        f"Could not render {node.type} {node.component_id!r}. {error}",
+                        node.statement_id, node.type, component_id=node.component_id,
+                    )
+                )
+
+            # Roll back this subtree before any retired models are closed.
+            for key in tuple(self._seen):
+                if key[:depth] == path:
+                    widget = self._widgets.pop(key)
+                    draw.retired.add(widget)
+                    self._controls.pop(widget, None)
+                    self._clicks.pop(widget, None)
+                    self._seen.remove(key)
+                    self._text_props.pop(key, None)
+                    self._cancel_dismissal(key)
+            self._widgets.update(former_widgets)
+            self._seen.update(former_widgets)
+            for key in tuple(self._factory_outputs):
+                if key[:depth] == path:
+                    del self._factory_outputs[key]
+            self._factory_outputs.update(former_outputs)
+            for model, state in states.items():
+                with model.hold_trait_notifications():
+                    for name, value in state.items():
+                        model.set_trait(name, value)
+            for widget in former_widgets.values():
+                control = draw.controls.get(widget)
+                click = draw.clicks.get(widget)
+                if self.runtime.program.final:
+                    if control is not None:
+                        self._controls[widget] = control
+                    if click is not None:
+                        self._clicks[widget] = click
+                elif (control is not None or click is not None) and hasattr(widget, "disabled"):
+                    widget.disabled = True
+        return former_outputs.get(path) or self._html((*path, "factory-error"), "")
 
     @staticmethod
     def _toggle_class(widget: widgets.DOMWidget, name: str, enabled: bool) -> None:
@@ -725,7 +818,7 @@ class Renderer(widgets.VBox):
 
     def _changed(self, change: dict[str, Any]) -> None:
         control = self._controls.get(change["owner"])
-        if control is None or self._updating:
+        if control is None or self._drawing is not None:
             return
         self.runtime.write_field(control.field, control.read(), form=control.form)
         self._start_queries()
@@ -737,7 +830,7 @@ class Renderer(widgets.VBox):
         self._queue_action(click)
 
     def _queue_action(self, click: _Click) -> None:
-        if self._updating or not self.runtime.program.final:
+        if self._drawing is not None or not self.runtime.program.final:
             return
         fields = tuple(
             {

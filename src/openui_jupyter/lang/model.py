@@ -22,6 +22,7 @@ class OpenUIError:
     hint: str | None = None
     tool_name: str | None = None
     severity: str | None = None
+    component_id: str | None = None
 
     def as_dict(self) -> dict[str, str]:
         fields = {
@@ -34,6 +35,7 @@ class OpenUIError:
             "hint": self.hint,
             "toolName": self.tool_name,
             "severity": self.severity,
+            "componentId": self.component_id,
         }
         return {name: value for name, value in fields.items() if value is not None}
 

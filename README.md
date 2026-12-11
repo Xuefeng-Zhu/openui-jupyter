@@ -79,11 +79,13 @@ earlier siblings arrive.
 
 Query and render failures appear above the widget content. A failed query keeps
 its last successful result or its declared default. Use **Retry** after the tool
-is available again.
+is available again. When a custom component factory fails, its last successful
+widget stays visible and healthy siblings continue to update.
 
 `Renderer(on_error=callback)` or `view.on_error(callback)` receives a tuple of
 `OpenUIError` objects whenever the diagnostics change. Each error carries a
 `source`, `code`, and `message`, plus a statement ID or tool name when available.
+A factory failure also includes the failing widget's `component_id`.
 An empty tuple signals full recovery. If a model stream is interrupted or ends
 at the token limit or a content filter, `view.stream_status` becomes `"failed"`.
 Any partial answer stays visible with its actions and queries disabled.

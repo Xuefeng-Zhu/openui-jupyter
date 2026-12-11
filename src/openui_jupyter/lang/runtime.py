@@ -118,7 +118,7 @@ class Runtime:
         self._on_event = on_event
         self._event_tasks: set[asyncio.Future[Any]] = set()
         self._event_errors: tuple[OpenUIError, ...] = ()
-        self._render_error: OpenUIError | None = None
+        self._render_errors: tuple[OpenUIError, ...] = ()
         self._last_view: Any = None
         self._forms = deepcopy(dict(form_state or {}))
         self.field_errors: dict[str | None, dict[str, str]] = {}
@@ -166,7 +166,7 @@ class Runtime:
         else:
             self._source = None
         if self.program.final and not program.final:
-            self._render_error = None
+            self._render_errors = ()
             self._publish_errors(())
         self.program = program
         self._tools.load(program)
@@ -232,22 +232,26 @@ class Runtime:
         """Retry a failed query after start(), keeping its last result and error meanwhile."""
         self._tools.retry_query(name)
 
-    def render_view(self, renderer: Callable[[Frame], _View]) -> _View | None:
-        """Render using a host adapter, preserving its last good view on failure."""
+    def render_view(
+        self,
+        renderer: Callable[[Frame], _View],
+        *,
+        component_errors: Sequence[OpenUIError] = (),
+    ) -> _View | None:
+        """Render a host view and publish the component errors collected during the draw."""
         frame = self.frame
         if frame is None:
             return None
-        previous_error = self._render_error
+        previous_errors = self._render_errors
         try:
             self._last_view = renderer(frame)
         except Exception as error:
-            self._render_error = OpenUIError("runtime", "render-error", str(error))
+            self._render_errors = (OpenUIError("runtime", "render-error", str(error)),)
         else:
-            self._render_error = None
-        if self.frame is frame and previous_error != self._render_error:
-            errors = tuple(error for error in frame.errors if error != previous_error)
-            if self._render_error is not None:
-                errors += (self._render_error,)
+            self._render_errors = tuple(component_errors)
+        if self.frame is frame and previous_errors != self._render_errors:
+            errors = tuple(error for error in frame.errors if error not in previous_errors)
+            errors += self._render_errors
             self.frame = replace(frame, errors=errors)
             if frame.program.final:
                 self._publish_errors(errors)
@@ -359,8 +363,7 @@ class Runtime:
         errors.extend(evaluator.errors)
         errors.extend(self._tools.errors())
         errors.extend(self._event_errors)
-        if self._render_error is not None:
-            errors.append(self._render_error)
+        errors.extend(self._render_errors)
         snapshot = tuple(errors)
         self.frame = Frame(program, root, evaluator.state, snapshot, evaluator.deferred)
         for listener in tuple(self._listeners):
