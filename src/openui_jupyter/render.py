@@ -8,6 +8,7 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import ExitStack, suppress
+from copy import deepcopy
 from dataclasses import dataclass, field
 from html import escape
 from itertools import zip_longest
@@ -150,6 +151,8 @@ class Renderer(widgets.VBox):
         on_action: Callable[[dict[str, Any]], Any] | None = None,
         functions: Mapping[str, Function] | None = None,
         on_error: _ErrorHandler | None = None,
+        initial_state: Mapping[str, Any] | None = None,
+        on_state_change: Callable[[dict[str, Any]], None] | None = None,
     ):
         super().__init__()
         self.add_class("openui-renderer")
@@ -174,11 +177,21 @@ class Renderer(widgets.VBox):
         self._stream_error: OpenUIError | None = None
         self._stream_status: Literal["idle", "streaming", "complete", "failed"] = "idle"
         self._response_generation = 0
+        bindings = dict(initial_state or {})
+        page_fields = bindings.pop("fields", {})
+        forms = {None: page_fields, **bindings.pop("forms", {})}
+        self._on_state_change = on_state_change
+        self._last_state: dict[str, Any] | None = None
         self.runtime = Runtime(
             library,
             tools=self._tools,
             on_event=self._notify_action,
             functions=functions,
+            state=bindings,
+            form_state={
+                form: {name: {"value": value} for name, value in fields.items()}
+                for form, fields in forms.items() if fields
+            },
         )
         self._parser = StreamingParser(library)
         self._widgets: dict[_Path, widgets.Widget] = {}
@@ -395,6 +408,14 @@ class Renderer(widgets.VBox):
         if self._stream_error is not None:
             errors += (self._stream_error,)
         self._show_status(errors)
+        if self._on_state_change is not None:
+            state = self.state
+            if state != self._last_state:
+                self._last_state = deepcopy(state)
+                try:
+                    self._on_state_change(state)
+                except Exception:
+                    self.log.exception("OpenUI state callback failed")
         if errors != self._errors:
             self._errors = errors
             for callback in tuple(self._error_handlers):

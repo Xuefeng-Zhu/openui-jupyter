@@ -268,6 +268,44 @@ def test_required_checkbox_group_needs_a_selection_on_submit():
         view.close()
 
 
+def test_renderer_snapshot_restores_first_query_and_scoped_fields():
+    calls, changes, events = [], [], []
+    source = (
+        'root = Stack([Input("filter", null, "text", null, $term), Input("note"), '
+        'Form("details", Buttons([Button("Send")]), [Input("note")]), TextContent(rows)])\n'
+        '$term = "default"\nrows = Query("find", {term: $term}, "waiting")'
+    )
+    original = Renderer(tools={"find": lambda term: term}, on_state_change=changes.append)
+    try:
+        original.set_response(source)
+        filter_, page, form = descendants(original, widgets.Text)
+        filter_.value, page.value, form.value = "restored", "page text", "form text"
+        snapshot = original.state
+        assert changes[-1] == snapshot
+        assert changes[0]["$term"] == "default"
+    finally:
+        original.close()
+
+    def find(term):
+        calls.append(term)
+        return term
+
+    restored = Renderer(initial_state=snapshot, tools={"find": find}, on_action=events.append)
+    try:
+        restored.set_response(source)
+        assert calls == ["restored"]
+        assert [field.value for field in descendants(restored, widgets.Text)] == [
+            "restored", "page text", "form text",
+        ]
+        assert restored.state == snapshot
+        next(descendants(restored, widgets.Button)).click()
+        assert events[0]["formState"] == {
+            "details": {"note": {"value": "form text", "componentType": "input"}}
+        }
+    finally:
+        restored.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [

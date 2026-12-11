@@ -491,14 +491,12 @@ class Runtime:
                         "value": self.read(control.value),
                         "componentType": control.component_type,
                     }
+            elif control.name in fields:
+                fields[control.name]["componentType"] = control.component_type
             elif control.value is not None:
-                fields.setdefault(
-                    control.name,
-                    {
-                        "value": deepcopy(control.value),
-                        "componentType": control.component_type,
-                    },
-                )
+                fields[control.name] = {
+                    "value": deepcopy(control.value), "componentType": control.component_type,
+                }
         event = {"type": kind, "humanFriendlyMessage": message, "params": deepcopy(params)}
         if form is None:
             event["formState"] = {**self.state, **fields}
