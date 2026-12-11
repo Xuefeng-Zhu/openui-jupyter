@@ -40,6 +40,34 @@ def test_renderer_can_survive_until_python_exits():
     assert "was never awaited" not in result.stderr
 
 
+def test_rejected_custom_button_actions_are_inert(library):
+    events = []
+    view = Renderer(library=library, on_action=events.append)
+    try:
+        view.set_response(
+            'root = Stack([Button("Copy", @CopyToClipboard(12)), '
+            'Button("Bound copy", @CopyToClipboard($text)), Button("Bare")])\n$text = 12'
+        )
+        literal, bound, bare = view.children[-1].children
+        literal.click()
+        bound.click()
+        assert events == []
+        assert {error.source for error in view.runtime.frame.errors} == {"parser", "runtime"}
+
+        bare.click()
+        assert [(event["type"], event["humanFriendlyMessage"]) for event in events] == [
+            ("continue_conversation", "Bare")
+        ]
+        events.clear()
+        view.runtime.set_state("$text", "Now valid")
+        bound.click()
+        assert [(event["type"], event["params"]) for event in events] == [
+            ("CopyToClipboard", {"text": "Now valid"})
+        ]
+    finally:
+        view.close()
+
+
 @pytest.mark.parametrize(
     ("name", "category", "resolved"),
     [

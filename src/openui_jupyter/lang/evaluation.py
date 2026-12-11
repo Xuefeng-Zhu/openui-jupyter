@@ -278,7 +278,7 @@ class Evaluator:
         if signature := self.library.actions.get(name):
             params = self._call_params(expr, signature, ctx, action=True)
             if params is None:
-                return None
+                return Action(())
             return Action(
                 (ActionStep(name, tuple(params.get(p.name) for p in signature.params), params),)
             )

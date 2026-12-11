@@ -417,15 +417,15 @@ class _Compiler:
                 args = tuple(self.expr(arg) for arg in value.args)
                 if name in BUILTINS or name in ACTIONS or name == "Action":
                     return replace(value, args=args)
+                custom_action = name in self.library.actions
                 signature = self.library.functions.get(name) or self.library.actions.get(name)
                 if signature is None:
                     self.report("unknown-function", name)
                     return Literal(None)
-                values, failed = self.parameters(
-                    value, signature, args, action=name in self.library.actions
-                )
+                values, failed = self.parameters(value, signature, args, action=custom_action)
                 if failed:
-                    return Literal(None)
+                    # Keep a rejected action distinct from an omitted button action.
+                    return Call("Action", ()) if custom_action else Literal(None)
                 by_name = dict(values)
                 return replace(
                     value,
