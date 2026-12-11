@@ -484,6 +484,40 @@ def test_fences_in_multiline_argument_are_text_in_batch_stream_and_patch(library
     assert runtime.apply_patch(source).root.props["children"][0].props["text"] == body
 
 
+# Visible Text props from lang-core 1d57534 createStreamingParser at each chunk boundary.
+@pytest.mark.parametrize(
+    ("chunks", "frames"),
+    [
+        (
+            ['root = Text("Raw")\n', "```openui\n", 'root = Text("Fenced', ' text")\n```'],
+            ["Raw", "Raw", "Fenced", "Fenced text"],
+        ),
+        (
+            ['root = Text(\n', '"Example:\n```openui', '\ninner = 123\n```', '\nDone")'],
+            [
+                None,
+                "Example:\n```openui",
+                "Example:\n```openui\ninner = 123\n```",
+                "Example:\n```openui\ninner = 123\n```\nDone",
+            ],
+        ),
+        (
+            ['broken = 1 +\n', 'root = Text("Healthy', ' sibling")'],
+            [None, "Healthy", "Healthy sibling"],
+        ),
+    ],
+    ids=["late-fence", "embedded-fence", "malformed-statement"],
+)
+def test_stream_visible_prefixes_match_lang_core(library, chunks, frames):
+    stream = StreamingParser(library)
+    runtime = Runtime(library)
+    for chunk, expected in zip(chunks, frames, strict=True):
+        root = runtime.load(stream.push(chunk)).root
+        assert (root.props["text"] if root else None) == expected
+    assert runtime.load(stream.end()).root.props["text"] == frames[-1]
+    assert stream.end() == parse("".join(chunks), library)
+
+
 def test_patch_keeps_complete_statements_and_reports_an_incomplete_tail(library):
     runtime = Runtime(library)
     runtime.load('root = Stack([Text(title)])\ntitle = "Original"')
