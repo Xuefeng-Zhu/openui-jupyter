@@ -7,7 +7,7 @@ import inspect
 import math
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, fields, is_dataclass, replace
 from graphlib import TopologicalSorter
 from typing import Any, Protocol
 
@@ -53,10 +53,13 @@ class CallableTools:
 
 
 def _cache_value(value: Any) -> Any:
-    if isinstance(value, dict):
+    if isinstance(value, Mapping):
         return (dict, frozenset((key, _cache_value(item)) for key, item in value.items()))
-    if isinstance(value, list):
-        return (list, tuple(map(_cache_value, value)))
+    if isinstance(value, (list, tuple)):
+        return (type(value), tuple(map(_cache_value, value)))
+    if is_dataclass(value) and not isinstance(value, type):
+        # Evaluated elements and actions can hold objects and arrays in their fields.
+        return (type(value), tuple(_cache_value(getattr(value, attr.name)) for attr in fields(value)))
     if isinstance(value, float) and math.isnan(value):
         return (float, "NaN")
     if isinstance(value, (int, float)) and not isinstance(value, bool):

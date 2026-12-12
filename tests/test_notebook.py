@@ -95,6 +95,52 @@ def test_rejected_builtin_button_actions_do_not_send_the_label():
         view.close()
 
 
+@pytest.mark.parametrize("streaming", [False, True], ids=["batch", "stream"])
+def test_query_accepts_component_arguments(streaming):
+    calls = []
+
+    def read(item):
+        button, = item["components"]
+        message, context = button.props["action"].steps[0].args
+        calls.append((button.type, message, context))
+        return message
+
+    async def scenario():
+        view = Renderer(tools={"read": read})
+        source = (
+            'root = TextContent(result)\n'
+            '$label = "Original"\n'
+            'button = Button("Send", @ToAssistant($label, {tags: ["demo"]}))\n'
+            'result = Query("read", {item: {components: [button]}}, "Preview")'
+        )
+        try:
+            if streaming:
+                view.push(source)
+                assert "Preview" in view.children[-1].value
+                assert calls == []
+                view.end()
+            else:
+                view.set_response(source)
+            await view.wait_idle()
+            assert "Original" in view.children[-1].value
+            assert calls == [("Button", "Original", {"tags": ["demo"]})]
+
+            view.apply_patch('root = TextContent("Result: " + result)')
+            await view.wait_idle()
+            assert "Result: Original" in view.children[-1].value
+            assert len(calls) == 1
+
+            view.runtime.set_state("$label", "Updated")
+            await view.wait_idle()
+            assert "Result: Updated" in view.children[-1].value
+            assert calls[-1] == ("Button", "Updated", {"tags": ["demo"]})
+            assert len(calls) == 2
+        finally:
+            await view.aclose()
+
+    asyncio.run(scenario())
+
+
 @pytest.mark.parametrize("update", ["replace", "stream", "patch", "queued"])
 def test_mutation_action_continues_only_in_the_same_response(update):
     async def scenario():
