@@ -35,6 +35,12 @@ def library_spec() -> LibrarySpec:
     return LibrarySpec.from_dict(deepcopy(_data()))
 
 
+def _copy_schema(schema: Schema) -> Schema:
+    if not isinstance(schema, Mapping):
+        raise ValueError("Expected a schema object")
+    return deepcopy(dict(schema))
+
+
 class Library:
     """Register OpenUI schemas alongside Python widgets and functions.
 
@@ -98,7 +104,7 @@ class Library:
     ) -> Callable[[_Factory], _Factory]:
         """Decorate a native widget factory. Parameter schema order defines argument order."""
         schema = Signature.from_schema(
-            deepcopy(dict(params)),
+            _copy_schema(params),
             signature=signature,
             description=description,
             group=group,
@@ -124,8 +130,8 @@ class Library:
     ) -> Callable[[_Function], _Function]:
         """Decorate a synchronous @function that accepts a dict of named arguments."""
         schema = Signature.from_schema(
-            deepcopy(dict(params)),
-            returns=deepcopy(dict(returns)) if returns is not None else None,
+            _copy_schema(params),
+            returns=_copy_schema(returns) if returns is not None else None,
             signature=signature,
             description=description,
         )
@@ -150,7 +156,7 @@ class Library:
             name,
             self._actions,
             Signature.from_schema(
-                deepcopy(dict(params)),
+                _copy_schema(params),
                 signature=signature,
                 description=description,
             ),

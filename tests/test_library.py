@@ -327,3 +327,128 @@ def test_library_rejects_duplicate_and_reserved_names():
         library.action("Stack", params=TEXT_PARAMS)
     with pytest.raises(ValueError, match="reserved"):
         library.action("Set", params=TEXT_PARAMS)
+
+
+@pytest.mark.parametrize("name", ["inventorySlot", "_Inventory"])
+def test_component_rejects_invalid_names(name):
+    with pytest.raises(ValueError, match=name):
+        Library().component(name, params=TEXT_PARAMS)(lambda ctx, props: widgets.Label())
+
+
+@pytest.mark.parametrize("params", [
+    [],
+    {"type": "array"},
+    {"properties": []},
+    {"properties": {"qty": {"type": "nonsense"}}},
+    {"properties": {"qty": {"type": "integer", "default": "one"}}},
+    {"properties": {"qty": {"anyOf": [TEXT, {"items": 42}]}}},
+    {"properties": {"qty": TEXT}, "required": "qty"},
+    {"properties": {"qty": TEXT}, "required": ["missing"]},
+])
+def test_invalid_schemas_do_not_register(params):
+    library = Library()
+    with pytest.raises(ValueError):
+        library.component("InventorySlot", params=params)(lambda ctx, props: widgets.Label())
+    with pytest.raises(ValueError):
+        library.action("Record", params=params)
+    assert "InventorySlot" not in library.spec.components
+    assert "Record" not in library.spec.actions
+
+
+def test_invalid_function_return_schema_does_not_register():
+    library = Library()
+    with pytest.raises(ValueError, match="returns"):
+        library.function("Quantity", params=TEXT_PARAMS, returns={"type": "nonsense"})(len)
+    assert "Quantity" not in library.spec.functions
+
+
+def test_component_signature_and_default():
+    library = Library()
+
+    @library.component("InventorySlot", params={
+        "type": "object",
+        "properties": {"item": TEXT, "quantity": {"type": "integer", "default": 1}},
+        "required": ["item"],
+    })
+    def inventory(ctx, props):
+        label = ctx.widget(widgets.Label)
+        label.value = f"{props['item']} x{props['quantity']}"
+        return label
+
+    assert "InventorySlot(item: string, quantity?: number)" in prompt(library=library)
+    view = Renderer(library)
+    try:
+        view.set_response('root = InventorySlot("Kit")')
+        slot = view.children[-1]
+        assert slot.value == "Kit x1"
+        view.apply_patch('root = InventorySlot("Kit", 3)')
+        assert view.children[-1] is slot
+        assert slot.value == "Kit x3"
+        assert not view.runtime.frame.errors
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize("root", ['TextContent("Last good")', 'Stack([TextContent("Last good")])'])
+def test_failed_root_replacement_preserves_subtree_until_repair(root):
+    library = Library()
+    attempts = []
+
+    @library.component("Broken", params={"type": "object"})
+    def broken(ctx, props):
+        attempts.append(ctx.widget(widgets.Label, value="Incomplete"))
+        raise ValueError("Cannot draw")
+
+    errors = []
+    view = Renderer(library, on_error=errors.append)
+    try:
+        view.set_response(f"root = {root}")
+        previous = view.children[-1]
+        leaf = previous.children[0] if isinstance(previous, widgets.Box) else previous
+        for _ in range(2):
+            view.apply_patch("root = Broken()")
+            assert view.children[-1] is previous
+            assert leaf.comm is not None and "Last good" in leaf.value
+            assert attempts[-1].comm is None
+            assert errors == [view.runtime.frame.errors]
+        assert len(attempts) == 2
+        [(error,)] = errors
+        assert error.code == "render-error" and error.component == "Broken"
+        assert "Cannot draw" in error.message
+
+        view.apply_patch('root = TextContent("Recovered")')
+        assert "Recovered" in view.children[-1].value
+        assert not view.runtime.frame.errors
+        assert errors == [(error,), ()]
+    finally:
+        view.close()
+
+
+def test_missing_library_reports_final_error_and_clean_setup_renders(monkeypatch, tmp_path):
+    from openui_jupyter import library
+
+    errors = []
+    with monkeypatch.context() as patch:
+        patch.setattr(library, "_data", library._data.__wrapped__)
+        patch.setattr(library, "files", lambda package: tmp_path)
+        view = Renderer(on_error=errors.append)
+        try:
+            view.set_response('root = TextContent("Hello")')
+            assert view.runtime.frame.program.final
+            assert errors == [view.runtime.frame.errors]
+            [(error,)] = errors
+            assert "openui-library.json" in error.message
+            assert "FileNotFoundError" in error.message
+            assert "openui-library.json" in view.children[0].children[0].value
+        finally:
+            view.close()
+
+    errors.clear()
+    view = Renderer(on_error=errors.append)
+    try:
+        view.set_response('root = TextContent("Hello")')
+        assert "Hello" in view.children[-1].value
+        assert not view.runtime.frame.errors
+        assert not errors
+    finally:
+        view.close()

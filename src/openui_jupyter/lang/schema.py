@@ -25,6 +25,48 @@ def validate_name(name: str) -> None:
         raise ValueError(f"Invalid or reserved library name: {name}")
 
 
+_JSON_TYPES = {"array", "boolean", "integer", "null", "number", "object", "string"}
+
+
+def _validate_schema(schema: Schema, path: str) -> None:
+    """Check the schema shapes consumed by the parser before registering a signature."""
+    if not isinstance(schema, Mapping):
+        raise ValueError(f"{path} must be a schema object")
+    if "type" in schema:
+        kind = schema["type"]
+        types = kind if isinstance(kind, list) else [kind]
+        if not types or any(not isinstance(t, str) or t not in _JSON_TYPES for t in types):
+            raise ValueError(f"{path} has invalid type {kind!r}")
+    properties = schema.get("properties", {})
+    if not isinstance(properties, Mapping):
+        raise ValueError(f"{path}.properties must be an object")
+    for name, prop in properties.items():
+        if not isinstance(name, str):
+            raise ValueError(f"{path} property names must be strings")
+        _validate_schema(prop, f"{path}.{name}")
+    required = schema.get("required", [])
+    if not isinstance(required, list) or any(not isinstance(k, str) for k in required):
+        raise ValueError(f"{path}.required must be a list of property names")
+    if len(set(required)) != len(required):
+        raise ValueError(f"{path}.required must name distinct properties")
+    if "items" in schema:
+        _validate_schema(schema["items"], f"{path}.items")
+    if "additionalProperties" in schema and not isinstance(schema["additionalProperties"], bool):
+        _validate_schema(schema["additionalProperties"], f"{path}.additionalProperties")
+    for key in ("anyOf", "oneOf", "enum"):
+        if key in schema:
+            options = schema[key]
+            if not isinstance(options, list) or not options:
+                raise ValueError(f"{path}.{key} must be a nonempty list")
+            if key != "enum":
+                for index, option in enumerate(options):
+                    _validate_schema(option, f"{path}.{key}[{index}]")
+    if "$ref" in schema and not isinstance(schema["$ref"], str):
+        raise ValueError(f"{path} requires a string reference")
+    if "default" in schema and not matches_type(schema["default"], schema.get("type")):
+        raise ValueError(f"{path} default does not match its type")
+
+
 @dataclass(frozen=True)
 class Parameter:
     name: str
@@ -55,7 +97,14 @@ class Signature:
         description: str = "",
         group: str = "",
     ) -> Signature:
+        _validate_schema(schema, "params")
+        if schema.get("type", "object") != "object":
+            raise ValueError("Parameter schema must describe an object")
+        if returns is not None:
+            _validate_schema(returns, "returns")
         required = set(schema.get("required", ()))
+        if unknown := required.difference(schema.get("properties", {})):
+            raise ValueError(f"Unknown required parameters: {sorted(unknown)}")
         params = tuple(
             Parameter(name, prop, name in required and "default" not in prop)
             for name, prop in schema.get("properties", {}).items()

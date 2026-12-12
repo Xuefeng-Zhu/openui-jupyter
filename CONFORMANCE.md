@@ -12,5 +12,6 @@ The links identify related automated tests.
 | C17 | Text and form controls appear before completion, with actions disabled until the stream ends | Pass | [JupyterLab replay](tests/test_jupyterlab.py#L170) |
 | C24 | Decoded content appears progressively and interrupted responses remain incomplete | Pass | [Live streams](tests/test_llm.py#L20) and [interruption](tests/test_llm.py#L83) |
 | C26 | Mixed scalar children keep their order and null list entries preserve visible siblings | Pass | [Scalar children](tests/test_notebook.py#L568) and [nullable lists](tests/test_notebook.py#L594) |
+| H2 | Extension signatures and defaults, registration validation, recovery from factory errors, and library setup diagnostics | Unverified | [Library and renderer tests](tests/test_library.py) |
 | H3 | CI rejects error output on either stream and failed commands while allowing warnings | Pass | [CI shell probes](tests/test_ci.py) |
 | H4 | A clean wheel install renders Hello and the offline demo streams a dashboard, saves and submits a note, and refreshes the shipment table | Unverified | [Distribution setup](tests/check_distribution.sh) and [installed examples](tests/check_examples.py) |

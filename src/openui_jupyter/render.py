@@ -235,7 +235,18 @@ class Renderer(widgets.VBox):
         if isinstance(library, Library):
             functions = {**library.functions, **(functions or {})}
             library = library.spec
-        library = library if library is not None else library_spec()
+        self._setup_error: OpenUIError | None = None
+        if library is None:
+            try:
+                library = library_spec()
+            except Exception as error:
+                resource = "data/openui-library.json"
+                self._setup_error = OpenUIError(
+                    "runtime", "library-error",
+                    f"Could not load {resource}. {type(error).__name__}: {error}",
+                    path=resource,
+                )
+                library = LibrarySpec({}, {}, {}, {})
         self._tools = (
             tools
             if isinstance(tools, NotebookTools) and not dataframes
@@ -286,6 +297,9 @@ class Renderer(widgets.VBox):
         self._status_message.add_class("openui-field-error")
         self._retries: dict[str, widgets.Button] = {}
         self._unsubscribe = self.runtime.subscribe(self._render)
+        if self._setup_error is not None:
+            self._stream_status = "failed"
+            self.runtime.load(Program({}, None, errors=(self._setup_error,)))
 
     @property
     def library(self) -> LibrarySpec:
@@ -376,6 +390,8 @@ class Renderer(widgets.VBox):
 
     def push(self, chunk: str) -> None:
         """Append a chunk. After end(), the next chunk starts a fresh response."""
+        if self._setup_error is not None:
+            return
         if self._stream_status != "streaming" or self._editing:
             self._response_generation += 1
         self._stream_error = None
@@ -391,6 +407,8 @@ class Renderer(widgets.VBox):
 
     def set_response(self, text: str) -> None:
         """Replace the source with a complete response."""
+        if self._setup_error is not None:
+            return
         self._response_generation += 1
         self._stream_error = None
         self._stream_status = "complete"
@@ -399,6 +417,8 @@ class Renderer(widgets.VBox):
 
     def apply_patch(self, patch_source: str) -> None:
         """Merge a complete patch in place, retaining state and unchanged query results."""
+        if self._setup_error is not None:
+            return
         self._stream_error = None
         self._stream_status = "complete"
         self._parser = StreamingParser(self.runtime.library)
@@ -828,12 +848,15 @@ class Renderer(widgets.VBox):
     ) -> widgets.Widget:
         draw = self._drawing
         assert draw is not None
-        depth = len(path)
+        # Root paths include the component type. Keep the previous type's entire
+        # subtree available until a replacement factory succeeds.
+        scope = ("root",) if path == ("root", node.type) else path
+        depth = len(scope)
         former_widgets = {
-            key: widget for key, widget in self._widgets.items() if key[:depth] == path
+            key: widget for key, widget in self._widgets.items() if key[:depth] == scope
         }
         former_outputs = {
-            key: widget for key, widget in self._factory_outputs.items() if key[:depth] == path
+            key: widget for key, widget in self._factory_outputs.items() if key[:depth] == scope
         }
         models = set(former_widgets.values())
         for widget in tuple(models):
@@ -874,7 +897,7 @@ class Renderer(widgets.VBox):
 
             # Roll back this subtree before any retired models are closed.
             for key in tuple(self._seen):
-                if key[:depth] == path:
+                if key[:depth] == scope:
                     widget = self._widgets.pop(key)
                     draw.retired.add(widget)
                     self._controls.pop(widget, None)
@@ -885,11 +908,11 @@ class Renderer(widgets.VBox):
             self._widgets.update(former_widgets)
             self._seen.update(former_widgets)
             for key in tuple(self._factory_outputs):
-                if key[:depth] == path:
+                if key[:depth] == scope:
                     del self._factory_outputs[key]
             self._factory_outputs.update(former_outputs)
             for key in tuple(self._painted):
-                if key[:depth] == path:
+                if key[:depth] == scope:
                     del self._painted[key]
             for model, state in states.items():
                 with model.hold_trait_notifications():
@@ -905,6 +928,8 @@ class Renderer(widgets.VBox):
                         self._clicks[widget] = click
                 elif (control is not None or click is not None) and hasattr(widget, "disabled"):
                     widget.disabled = True
+        if scope == ("root",) and former_widgets:
+            return self._content[-1]
         return former_outputs.get(path) or self._html((*path, "factory-error"), "")
 
     @staticmethod
