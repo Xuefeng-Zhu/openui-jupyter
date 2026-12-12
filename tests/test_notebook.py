@@ -610,6 +610,14 @@ def test_nullable_lists_keep_streamed_sibling(component, prop, values):
             elif prop == "tags":
                 assert content[0].count("openui-tag ") == 2
                 assert content[0].index(">A<") < content[0].index(">B<")
+            elif prop == "defaultValue":
+                (slider,) = descendants(view, widgets.FloatRangeSlider)
+                assert slider.value == (1, 3)
+                if final:
+                    slider.value = (1, 4)
+                    assert view.state["fields"]["score"] == [1, 4]
+                    assert next(descendants(view, widgets.FloatRangeSlider)).value == (1, 4)
+                    assert not view.runtime.frame.errors
     finally:
         view.close()
 

@@ -157,25 +157,26 @@ def _slider(
     step = props.get("step", (upper - lower) / 100 if props.get("variant") == "continuous" else 1)
     step = step if math.isfinite(step) and step > 0 else 1
     selected = value if isinstance(value, list) and value else props.get("defaultValue") or [lower]
-    points = sorted(
-        min(upper, max(lower, point))
-        for point in selected[:2]
-        if isinstance(point, (float, int)) and math.isfinite(point)
-    ) or [lower]
+    points = []
+    for point in selected:
+        if isinstance(point, (float, int)) and math.isfinite(point):
+            points.append(min(upper, max(lower, point)))
+            if len(points) == 2:
+                break
     if len(points) == 2:
         slider = view._widget(path, widgets.FloatRangeSlider)
 
         def read() -> list[float]:
             return list(slider.value)
 
-        new_value = tuple(points)
+        new_value = tuple(sorted(points))
     else:
         slider = view._widget(path, widgets.FloatSlider)
 
         def read() -> list[float]:
             return [slider.value]
 
-        new_value = points[0]
+        new_value = points[0] if points else lower
     with slider.hold_sync():
         # A disjoint range must be moved through an overlapping bound.
         if lower > slider.max:
