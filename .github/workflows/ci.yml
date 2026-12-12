@@ -42,11 +42,11 @@ jobs:
           fi
           uv sync --locked --no-install-project --no-build --extra charts "${groups[@]}"
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
-      - name: Build and import the wheel offline
+      - name: Build and exercise the installed distributions offline
         run: |
-          uv build --offline --no-build-isolation --wheel
+          uv build --offline --no-build-isolation
           uv pip install --offline --no-deps --python .venv/bin/python dist/*.whl
-          python -I -c "import openui_jupyter.render"
+          bash tests/check_distribution.sh
       - name: Ruff
         run: python -m ruff check .
       - name: Pytest and OpenUI conformance

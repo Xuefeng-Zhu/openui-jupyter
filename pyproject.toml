@@ -42,7 +42,10 @@ packages = ["src/openui_jupyter"]
 exclude = ["/tests"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/tests", "/examples", "/LICENSE", "/README.md", "/pyproject.toml"]
+include = [
+    "/src", "/tests", "/examples", "/binder/requirements.txt",
+    "/CONFORMANCE.md", "/LICENSE", "/README.md", "/pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

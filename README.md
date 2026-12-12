@@ -50,20 +50,53 @@ python -m pip install "openui-jupyter[render,charts,dataframes]==0.1.0"
 
 For headless parsing and evaluation, install the package without extras.
 
+### Build and install the renderer wheel
+
+From the checkout, use Python 3.10+ and pip to build a wheel and install it
+in a fresh environment. These Bash commands leave the wheel in `$work/dist`
+for use in another project.
+
+```bash
+work=$(mktemp -d)
+python -m pip wheel --no-deps --wheel-dir "$work/dist" .
+python -m venv "$work/consumer"
+wheel=("$work"/dist/*.whl)
+"$work/consumer/bin/python" -m pip install "${wheel[0]}[render]"
+"$work/consumer/bin/python" -I tests/check_examples.py hello
+```
+
+The `render` extra supplies IPython, ipywidgets, anywidget, Markdown rendering
+and Matplotlib. The wheel includes the component schema, Lucide icons and
+widget JavaScript. The last command runs the notebook example below and checks
+the native widget content. To see it interactively, install the same wheel with
+`[render]` in a Jupyter kernel and run the cell there. The full demo also uses
+`charts` for bqplot and `dataframes` for pandas.
+
 ## Quickstart
 
 Open the [demo in Binder](https://mybinder.org/v2/gh/Xuefeng-Zhu/openui-jupyter/main?labpath=examples%2Fdemo.ipynb)
 or use the local setup above. Choose **Run → Run All Cells**, then try these examples.
 
 - In [demo.ipynb](examples/demo.ipynb), watch the dashboard appear as OpenUI Lang
-  streams in, click **Save note** to call Python, then change the region to query a
-  local pandas DataFrame. An offline patch edits the chart in place.
+  streams in. Enter `Confirm Reno pickup`, click **Save note** once and rerun
+  the state cell to see the submitted value and one saved note. Select **Mountain**
+  to refresh the table with Reno and Salt Lake City.
 - In [custom_component.ipynb](examples/custom_component.ipynb), move the slider
   and click **Record** to send its value to a Python callback.
 - In [quickstart.ipynb](examples/quickstart.ipynb), use the cell magic and stream a
   short response directly from Python.
 
-The model-backed cells in the demo and quickstart opt in through environment variables.
+Leave `OPENUI_API_KEY` and `OPENUI_MODEL` unset for the offline demo.
+
+To export the completed dashboard program, run this in the demo kernel.
+The file contains OpenUI Lang source. Live widget state and Python callbacks
+stay in the kernel.
+
+```python
+from pathlib import Path
+
+Path("dashboard.oui").write_text(dashboard.source, encoding="utf-8")
+```
 
 ### Render in a notebook cell
 
@@ -329,6 +362,19 @@ headless runtime and the ipywidgets renderer and checks tool calls in order.
 | Level 1 program fixtures | 59 / 59 |
 | Level 2 headless interaction fixtures | 12 / 12 |
 | Level 2 native ipywidgets interaction fixtures | 12 / 12 |
+
+To check the distribution from a clean checkout with Bash, uv and Python
+3.10–3.12, start with an empty `dist/` directory. The first command caches
+the locked dependencies. The remaining commands build the wheel from the
+source archive and run Hello and the offline demo in separate temporary
+environments.
+
+```bash
+uv sync --locked --no-install-project --no-build --extra charts --group ci
+source .venv/bin/activate
+uv build --offline --no-build-isolation
+bash tests/check_distribution.sh
+```
 
 The optional browser test uses a local JupyterLab server and Playwright Chromium.
 It replays a response without model access and checks text growth, late siblings,
