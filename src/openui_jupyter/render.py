@@ -132,7 +132,7 @@ class ComponentContext:
     @property
     def final(self) -> bool:
         """Whether this response has finished streaming."""
-        return self._view.runtime.program.final
+        return self._view._interactive
 
     def widget(self, cls: type[_Widget], *, key: str = "main", **initial: Any) -> _Widget:
         """Get a stable widget model. Initial traits apply only when it is created."""
@@ -343,8 +343,30 @@ class Renderer(widgets.VBox):
 
     @property
     def stream_status(self) -> Literal["idle", "streaming", "complete", "failed"]:
-        """Report the lifecycle of the response fed to this view."""
+        """Report the lifecycle of the response or patch stream."""
         return self._stream_status
+
+    @property
+    def _editing(self) -> bool:
+        return self._stream_status == "streaming" and self.runtime.program.final
+
+    @property
+    def _interactive(self) -> bool:
+        return self._stream_status != "streaming" and self.runtime.program.final
+
+    def _begin_edit(self) -> int:
+        self._response_generation += 1
+        generation = self._response_generation
+        self._stream_error = None
+        self._stream_status = "streaming"
+        self._render()
+        return generation
+
+    def _owns_edit(self, generation: int, program: Program) -> bool:
+        return (
+            self.comm is not None and self._editing and generation == self._response_generation
+            and self.runtime.program is program
+        )
 
     async def _notify_action(self, event: dict[str, Any]) -> None:
         for handler in tuple(self._action_handlers):
@@ -354,7 +376,7 @@ class Renderer(widgets.VBox):
 
     def push(self, chunk: str) -> None:
         """Append a chunk. After end(), the next chunk starts a fresh response."""
-        if self._stream_status != "streaming":
+        if self._stream_status != "streaming" or self._editing:
             self._response_generation += 1
         self._stream_error = None
         self._stream_status = "streaming"
@@ -362,7 +384,7 @@ class Renderer(widgets.VBox):
 
     def end(self) -> None:
         """Finalize the current response and enable actions and queries."""
-        if self._stream_status in {"complete", "failed"}:
+        if self._stream_status in {"complete", "failed"} or self._editing:
             return
         self._stream_status = "complete"
         self._load(self._parser.end())
@@ -711,7 +733,7 @@ class Renderer(widgets.VBox):
                 draw.uncached += 1
             return self._paint_element(node, path, form, field_label)
 
-        context = (self._response_generation, self.runtime.program.final, form, field_label)
+        context = (self._response_generation, self._interactive, form, field_label)
         former = self._painted.pop(path, None)
         if (
             former is not None and former.context == context and _same_render_value(former.node, node)
@@ -876,7 +898,7 @@ class Renderer(widgets.VBox):
             for widget in former_widgets.values():
                 control = draw.controls.get(widget)
                 click = draw.clicks.get(widget)
-                if self.runtime.program.final:
+                if self._interactive:
                     if control is not None:
                         self._controls[widget] = control
                     if click is not None:
@@ -911,7 +933,7 @@ class Renderer(widgets.VBox):
         widget.button_style = (
             "danger" if props.get("type") == "destructive" else ("primary" if primary else "")
         )
-        widget.disabled = not self.runtime.program.final
+        widget.disabled = not self._interactive
         action = props.get("action", props.get("share"))
         if action is None:
             action = Action((ActionStep("ToAssistant", (label,)),))
@@ -986,7 +1008,7 @@ class Renderer(widgets.VBox):
 
     def _changed(self, change: dict[str, Any]) -> None:
         control = self._controls.get(change["owner"])
-        if control is None or self._drawing is not None:
+        if control is None or self._drawing is not None or not self._interactive:
             return
         self.runtime.write_field(control.field, control.read(), form=control.form)
         self._start_queries()
@@ -998,7 +1020,7 @@ class Renderer(widgets.VBox):
         self._queue_action(click)
 
     def _queue_action(self, click: _Click) -> None:
-        if self._drawing is not None or not self.runtime.program.final:
+        if self._drawing is not None or not self._interactive:
             return
         fields = tuple(
             {

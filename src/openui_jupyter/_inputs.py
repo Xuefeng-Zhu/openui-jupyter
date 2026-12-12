@@ -290,7 +290,7 @@ def render_input(
         widget = control
 
     for control, disabled in widgets_to_bind:
-        control.disabled = disabled or not view.runtime.program.final
+        control.disabled = disabled or not view._interactive
         if control is widget:
             control.tooltip = feedback
         elif field_label is not None:

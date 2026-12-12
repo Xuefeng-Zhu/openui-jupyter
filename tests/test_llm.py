@@ -189,23 +189,25 @@ def test_chat_and_magic_mark_failed_view_for_interrupted_custom_llm(monkeypatch)
 
 def test_edit_uses_current_source_and_applies_complete_patch_in_place():
     calls = []
+    events = []
 
     def load_report():
         calls.append("loaded")
         return "Live report"
 
     async def run():
-        view = Renderer(tools=load_report)
+        view = Renderer(tools=load_report, on_action=events.append)
         try:
             view.set_response(
                 """root = Stack([form, heading, TextContent(report)])
-form = Form("notes", Buttons([]), [FormControl("Note", Input("note"))])
+form = Form("notes", Buttons([Button("Send")]), [FormControl("Note", Input("note"))])
 heading = TextContent("Original")
 report = Query("load_report", {}, "Default report")"""
             )
             await view.wait_idle()
             form, heading, report = view.children[-1].children
             field = form.children[0].children[1]
+            send, = form.children[-1].children
             assert isinstance(field, widgets.Text)
             field.value = "Draft note"
             source = view.source
@@ -217,10 +219,17 @@ report = Query("load_report", {}, "Default report")"""
                     assert "## Edit Mode" in system_prompt
                     assert "load_report" in system_prompt
                     yield '```openui\nheading = TextContent("Updated'
+                    assert view.stream_status == "streaming"
+                    assert view.runtime.program.final
                     assert view.source == source
                     assert "Original" in heading.value
-                    assert not field.disabled
-                    field.value = "Edited during the request"
+                    assert "Live report" in report.value
+                    assert field.disabled and send.disabled
+                    send.click()
+                    await view.wait_idle()
+                    assert events == []
+                    view.end()
+                    assert view.stream_status == "streaming"
                     yield ' report")\n```'
 
             patch = await FakeLLM().edit(view, "Retitle the report")
@@ -229,13 +238,26 @@ report = Query("load_report", {}, "Default report")"""
             assert "Updated report" in heading.value
             assert "Updated report" in view.source
             assert "Live report" in report.value
-            assert view.state["forms"]["notes"]["note"] == "Edited during the request"
+            assert view.stream_status == "complete"
+            assert not field.disabled and not send.disabled
+            assert field.value == "Draft note"
+            send.click()
+            await view.wait_idle()
+            [event] = events
+            assert event["formState"]["notes"]["note"]["value"] == "Draft note"
 
             view.apply_patch('heading = TextContent("Final report")')
             view.end()
             await view.wait_idle()
             assert "Final report" in heading.value
             assert calls == ["loaded"]
+
+            view.push('root = Button("Fresh")')
+            assert view.stream_status == "streaming"
+            assert view.children[-1].description == "Fresh"
+            assert view.children[-1].disabled
+            view.end()
+            assert not view.children[-1].disabled
         finally:
             await view.aclose()
 
@@ -243,13 +265,21 @@ report = Query("load_report", {}, "Default report")"""
 
 
 def test_failed_edit_leaves_existing_program_active():
-    class FakeLLM(LLM):
-        async def stream(self, messages, *, system_prompt=None):
-            yield 'root = TextContent("Unfinished'
-            raise CompletionError("Connection lost")
+    events = []
 
     async def run():
-        view = Renderer()
+        view = Renderer(on_action=events.append)
+
+        class FakeLLM(LLM):
+            async def stream(self, messages, *, system_prompt=None):
+                yield 'root = TextContent("Unfinished'
+                assert view.stream_status == "streaming"
+                assert button.disabled
+                button.click()
+                await view.wait_idle()
+                assert events == []
+                raise CompletionError("Connection lost")
+
         try:
             view.set_response('root = Button("Original")')
             source = view.source
@@ -261,7 +291,57 @@ def test_failed_edit_leaves_existing_program_active():
             assert view.runtime.program.final
             assert view.children[-1] is button
             assert not button.disabled
+            button.click()
+            await view.wait_idle()
+            assert [event["humanFriendlyMessage"] for event in events] == ["Original"]
+            view.push('root = Button("Fresh")')
+            assert view.children[-1].description == "Fresh"
+            assert view.children[-1].disabled
         finally:
+            await view.aclose()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("replacement", ["push", "patch"])
+def test_late_edit_cannot_replace_a_newer_program(replacement):
+    async def run():
+        view = Renderer()
+        view.set_response('root = TextContent("Original")')
+        waiting = asyncio.Event()
+        release = asyncio.Event()
+
+        class FakeLLM(LLM):
+            async def stream(self, messages, *, system_prompt=None):
+                yield 'root = TextContent("Stale'
+                waiting.set()
+                await release.wait()
+                yield ' edit")'
+
+        llm = FakeLLM()
+        editing = asyncio.create_task(llm.edit(view, "Retitle"))
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=2)
+            with pytest.raises(ValueError, match="already running"):
+                await llm.edit(view, "Another edit")
+            fresh = 'root = Button("Fresh")'
+            if replacement == "push":
+                view.push(fresh)
+            else:
+                view.apply_patch(fresh)
+            release.set()
+            with pytest.raises(CompletionError, match="view changed"):
+                await editing
+            button = view.children[-1]
+            assert button.description == "Fresh"
+            assert button.disabled == (replacement == "push")
+            view.end()
+            assert view.stream_status == "complete"
+            assert not button.disabled
+        finally:
+            if not editing.done():
+                editing.cancel()
+                await asyncio.gather(editing, return_exceptions=True)
             await view.aclose()
 
     asyncio.run(run())

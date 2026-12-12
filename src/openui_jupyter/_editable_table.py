@@ -44,7 +44,7 @@ def _cell(
     cell._openui_saved_value = value
     cell.description = widget_text(label)
     cell.add_class("openui-cell-editor")
-    cell.disabled = not view.runtime.program.final
+    cell.disabled = not view._interactive
     cell.layout.width = "100%"
     return cell
 
@@ -107,7 +107,7 @@ def render_editable_table(
     editors = [cell for _, cells in rows for cell in cells]
 
     def update_save() -> None:
-        save_button.disabled = not view.runtime.program.final or not any(
+        save_button.disabled = not view._interactive or not any(
             cell.value != cell._openui_saved_value for cell in editors
         )
 
