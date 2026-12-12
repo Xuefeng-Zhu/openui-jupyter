@@ -9,29 +9,49 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash .github/ci-shell.sh {0}
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        python-version: ["3.10.22", "3.11.18", "3.12.16"]
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+      UV_MANAGED_PYTHON: "true"
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install test dependencies
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install verified uv and managed Python
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install ".[render,charts]" --group dev
+          python3 -m venv "$RUNNER_TEMP/bootstrap"
+          cat > "$RUNNER_TEMP/uv.txt" <<'EOF'
+          uv==0.13.13 --hash=sha256:282acd989aab172885143c209d8ecf3b5cce1d38a8756f243567853039f26dde
+          EOF
+          "$RUNNER_TEMP/bootstrap/bin/pip" install --require-hashes --only-binary=:all: -r "$RUNNER_TEMP/uv.txt"
+          echo "$RUNNER_TEMP/bootstrap/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bootstrap/bin/uv" python install "$UV_PYTHON"
+      - name: Install locked build and test dependencies
+        run: |
+          groups=(--group ci)
+          if [[ $UV_PYTHON == 3.12.* ]]; then
+            groups+=(--group browser)
+          fi
+          uv sync --locked --no-install-project --no-build --extra charts "${groups[@]}"
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Build and import the wheel offline
+        run: |
+          uv build --offline --no-build-isolation --wheel
+          uv pip install --offline --no-deps --python .venv/bin/python dist/*.whl
+          python -I -c "import openui_jupyter.render"
       - name: Ruff
         run: python -m ruff check .
       - name: Pytest and OpenUI conformance
         id: pytest
-        run: python -m pytest -q tests --junitxml=pytest-results.xml
+        run: python -m pytest -q -s -m "not browser" tests --junitxml=pytest-results.xml
       - name: Summarize conformance
         if: ${{ always() && steps.pytest.outcome != 'skipped' }}
         run: |
@@ -59,22 +79,18 @@ jobs:
               output.write(report + "\n")
           PY
 
-  browser:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install JupyterLab and Chromium
+      - name: Install verified Playwright 1.55 Chromium headless shell
+        if: startsWith(matrix.python-version, '3.12.')
         run: |
-          python -m pip install ".[render]" jupyterlab ipykernel playwright pytest
-          python -m playwright install --with-deps chromium
+          curl -fsSL https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1187/chromium-headless-shell-linux.zip -o "$RUNNER_TEMP/chromium.zip"
+          echo "97842c43d49627e893e1498f61554fdfe0223d35daf247e4bedee11e79509b8e  $RUNNER_TEMP/chromium.zip" | sha256sum -c -
+          destination="$HOME/.cache/ms-playwright/chromium_headless_shell-1187"
+          mkdir -p "$destination"
+          unzip -q "$RUNNER_TEMP/chromium.zip" -d "$destination"
       - name: Replay the notebook in Chromium
+        if: startsWith(matrix.python-version, '3.12.')
         run: |
-          python -m pytest -q -m browser tests/test_jupyterlab.py --junitxml=browser-results.xml
+          python -m pytest -q -s -m browser tests/test_jupyterlab.py --junitxml=browser-results.xml
           python - <<'PY'
           from xml.etree import ElementTree
 

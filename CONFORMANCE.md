@@ -12,3 +12,4 @@ The links identify related automated tests.
 | C17 | Text and form controls appear before completion, with actions disabled until the stream ends | Pass | [JupyterLab replay](tests/test_jupyterlab.py#L170) |
 | C24 | Decoded content appears progressively and interrupted responses remain incomplete | Pass | [Live streams](tests/test_llm.py#L20) and [interruption](tests/test_llm.py#L83) |
 | C26 | Mixed scalar children keep their order and null list entries preserve visible siblings | Pass | [Scalar children](tests/test_notebook.py#L568) and [nullable lists](tests/test_notebook.py#L594) |
+| H3 | CI rejects error output on either stream and failed commands while allowing warnings | Pass | [CI shell probes](tests/test_ci.py) |

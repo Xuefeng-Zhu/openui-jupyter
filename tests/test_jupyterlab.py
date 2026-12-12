@@ -175,6 +175,7 @@ def test_stream_frames_widget_identity_focus_query_and_keyboard(chromium_page, l
     page.on("console", lambda msg: browser_log.append(msg.text) if msg.type == "error" else None)
     try:
         _replay_notebook(page, expect, url)
+        assert not browser_log, "Browser reported errors during replay"
     except Exception as error:
         kernel = None
         with suppress(Exception):
