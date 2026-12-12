@@ -345,3 +345,51 @@ def test_late_edit_cannot_replace_a_newer_program(replacement):
             await view.aclose()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("completion", [b"[DONE]", b'{"choices":[{"finish_reason":"stop"}]}'])
+def test_notebook_render_displays_only_replacement_source(completion, monkeypatch, capsys):
+    source = 'root = TextContent("Café ✨")'
+    replacement = json.dumps(
+        {"choices": [{"delta": {"content": "]]>openui:content\n" + source}}]},
+        ensure_ascii=False,
+        indent=2,
+    )
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield event(']]>openui:content?library=test\r\nroot = TextContent("Old version")')
+            body = "".join(f"data: {line}\r\n" for line in replacement.splitlines()) + "\r\n"
+            for byte in body.encode():
+                yield bytes([byte])
+            yield event('\n]]>openui:context\n{"internal":true}\n]]>openui:end\n') + (
+                b"data: " + completion + b"\r\n\r\n"
+            )
+
+    def handler(_request):
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Stream())
+
+    async def run():
+        shell = InteractiveShell.instance()
+        view = Renderer()
+        llm = LLM(model="test", transport=httpx.MockTransport(handler))
+        monkeypatch.setitem(shell.user_ns, "llm", llm)
+        monkeypatch.setitem(shell.user_ns, "view", view)
+        try:
+            code = 'await llm.render(view, "Show")'
+            result = await shell.run_cell_async(code, transformed_cell=shell.transform_cell(code))
+            result.raise_error()
+            output = capsys.readouterr().out
+            markup = view.children[-1].value
+            assert view.runtime.program.final
+            assert not view.runtime.frame.errors
+            assert result.result == view.source == source
+            for visible in (output, markup):
+                assert "Café ✨" in visible
+                assert "Old version" not in visible
+                assert "openui:" not in visible
+                assert "internal" not in visible
+        finally:
+            await view.aclose()
+
+    asyncio.run(run())

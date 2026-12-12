@@ -16,3 +16,4 @@ The links identify related automated tests.
 | H2 | Extension signatures and defaults, registration validation, recovery from factory errors, and library setup diagnostics | Unverified | [Library and renderer tests](tests/test_library.py) |
 | H3 | CI rejects error output on either stream and failed commands while allowing warnings | Pass | [CI shell probes](tests/test_ci.py) |
 | H4 | A clean wheel install renders Hello and the offline demo streams a dashboard, saves and submits a note, and refreshes the shipment table | Unverified | [Distribution setup](tests/check_distribution.sh) and [installed examples](tests/check_examples.py) |
+| H5 | The notebook cell and widget show only the final program after a streamed replacement, keeping protocol markers and context private | Unverified | [Notebook output](tests/test_llm.py#L350) and [interrupted stream](tests/test_llm.py#L83) |

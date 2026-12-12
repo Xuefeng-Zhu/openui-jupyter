@@ -142,20 +142,18 @@ class LLM:
         *,
         system_prompt: str | None = None,
     ) -> str:
-        """Push each delta into a visible Renderer and return the assembled response."""
+        """Push each delta into the renderer and return its final OpenUI source."""
         if system_prompt is None:
             system_prompt = prompt(library=view.library, tools=view.tool_descriptions)
-        parts: list[str] = []
         try:
             async with aclosing(self.stream(messages, system_prompt=system_prompt)) as deltas:
                 async for delta in deltas:
-                    parts.append(delta)
                     view.push(delta)
         except (Exception, asyncio.CancelledError) as exc:
             view.fail_stream(exc)
             raise
         view.end()
-        return "".join(parts)
+        return view.source
 
     async def edit(self, view: Renderer, instruction: str) -> str:
         """Request a patch for the current program and apply it once the stream finishes."""
