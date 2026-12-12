@@ -273,13 +273,17 @@ def _visual(node: Element) -> str:
     if kind == "ImageGallery":
         return (
             '<div class="openui-gallery">'
-            + "".join(_image(item.get("src"), item.get("alt")) for item in props.get("images", ()))
+            + "".join(
+                _image(item.get("src"), item.get("alt"))
+                for item in props.get("images", ())
+                if item is not None
+            )
             + "</div>"
         )
     if kind == "Tag":
         return _tag(props.get("text"), props.get("variant", props.get("color")), props.get("icon"))
     if kind == "TagBlock":
-        return " ".join(_tag(label) for label in props.get("tags", ()))
+        return " ".join(_tag(label) for label in props.get("tags", ()) if label is not None)
     if kind == "CodeBlock":
         code = _text(props.get("codeString"))
         language = _text(props.get("language"))

@@ -316,6 +316,8 @@ cells keep those cells interactive.
 
 ## Conformance
 
+See the [conformance checks and related tests](CONFORMANCE.md).
+
 The vendored fixture suite targets [OpenUI Lang 1.0][language-spec]. Level 1 covers
 syntax, evaluation, intermediate streaming frames, final streaming equivalence,
 edits, round trips, and validation. Level 2 replays clicks and input changes through both the

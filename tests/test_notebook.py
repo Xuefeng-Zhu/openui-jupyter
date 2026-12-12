@@ -565,6 +565,55 @@ remote = OptionCard("remote", "Remote", "Elsewhere", Icon("globe"))"""
         view.close()
 
 
+def test_streaming_mixed_scalar_children_keep_order():
+    view = Renderer()
+    try:
+        view.push('root = Stack(["badge", null, [42, missing, false], TextContent("tail")])')
+        content = [item.value for item in descendants(view.children[-1], widgets.HTML)]
+        assert content[:-1] == ["badge", "42", "false"]
+        assert "tail" in content[-1]
+    finally:
+        view.close()
+
+
+_PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+
+
+@pytest.mark.parametrize(
+    ("component", "prop", "values"),
+    [
+        ("TagBlock({})", "tags", ["A", None, "B"]),
+        (
+            "ImageGallery({})",
+            "images",
+            [{"src": _PIXEL, "alt": "A"}, None, {"src": _PIXEL, "alt": "B"}],
+        ),
+        ('Slider("score","discrete",0,10,1,{},"Scores")', "defaultValue", [1, None, 3]),
+    ],
+)
+def test_nullable_lists_keep_streamed_sibling(component, prop, values):
+    block = component.format(json.dumps(values))
+    view = Renderer()
+    try:
+        view.push(f'root = Stack([block,TextContent("OK")])\nblock = {block}')
+        for final in (False, True):
+            if final:
+                view.end()
+            frame = view.runtime.frame
+            assert not frame.errors
+            assert frame.root.props["children"][0].props[prop] == values
+            content = [item.value for item in descendants(view.children[-1], widgets.HTML)]
+            assert "OK" in content[-1]
+            if prop == "images":
+                assert content[0].count("<img ") == 2
+                assert content[0].index('alt="A"') < content[0].index('alt="B"')
+            elif prop == "tags":
+                assert content[0].count("openui-tag ") == 2
+                assert content[0].index(">A<") < content[0].index(">B<")
+    finally:
+        view.close()
+
+
 def test_streaming_omits_unresolved_array_children_and_keeps_existing_models():
     view = Renderer()
     pending = 'class="openui-pending"'
